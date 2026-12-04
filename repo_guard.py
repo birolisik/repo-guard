@@ -120,12 +120,14 @@ RX_IEX_FULL = _rx(r"\bInvoke-Expression\b")
 RX_EXEC = _rx(r"(?<![\w.$])(?:exec|eval)\s*\(|\bnew\s+Function\s*\(|\bvm\.runIn\w*Context\s*\("
               r"|\[scriptblock\]::Create\s*\(|\bInvoke-Expression\b", 0)
 RX_DECODE = _rx(r"\b(?:b64decode|b32decode|b85decode|a85decode|decodebytes|a2b_base64|unhexlify"
-                r"|fromhex|zlib\.decompress|lzma\.decompress|bz2\.decompress|gzip\.decompress"
+                r"|(?<=bytes\.)fromhex|(?<=bytearray\.)fromhex|zlib\.decompress|lzma\.decompress|bz2\.decompress|gzip\.decompress"
                 r"|marshal\.loads|codecs\.decode|atob|FromBase64String)\b"
                 r"|Buffer\.from\s*\([^)]*['\"](?:base64|hex)['\"]|\bunescape\s*\(")
 RX_B64_LONG = _rx(r"(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/]{200,}={0,2}(?![A-Za-z0-9+/=_-])", 0)
 RX_HEX_LONG = _rx(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{200,}(?![0-9A-Fa-f])", 0)
-RX_HEX_ESC = _rx(r"(?:\\x[0-9a-fA-F]{2}){40,}|(?:\\u[0-9a-fA-F]{4}){40,}", 0)
+# Yalnız yazdırılabilir ASCII'ye denk gelen kaçışlar (gizlenmiş metin); ikili veri ve
+# Unicode tabloları bu yüzden işaretlenmez.
+RX_HEX_ESC = _rx(r"(?:\\x[2-7][0-9a-fA-F]){40,}|(?:\\u00[2-7][0-9a-fA-F]){40,}", 0)
 RX_CHARCODE = _rx(r"String\.fromCharCode\(\s*(?:\d+\s*,\s*){20,}|(?:chr\(\s*\d+\s*\)\s*\+\s*){15,}"
                   r"|(?:\[char\]\s*\d+\s*[+,]\s*){15,}")
 RX_OBF_IDENT = _rx(r"\b_0x[0-9a-f]{4,6}\b", 0)
@@ -150,14 +152,21 @@ RX_EXFIL_ENDPOINT = _rx(r"discord(?:app)?\.com/api/webhooks/|api\.telegram\.org/
                         r"|burpcollaborator\.net|requestbin|pipedream\.net|requestcatcher\.com"
                         r"|canarytokens\.com")
 RX_RAW_IP_URL = _rx(r"\bhttps?://(?!127\.|0\.0\.0\.0|10\.|192\.168\.|localhost)(?:\d{1,3}\.){3}\d{1,3}\b")
-RX_SENSITIVE = _rx(r"\.ssh[/\\]+|\bid_rsa\b|\bid_ed25519\b|\bid_ecdsa\b|\bauthorized_keys\b"
-                   r"|\.aws[/\\]+credentials|\.npmrc\b|\.pypirc\b|\.git-credentials\b|[/\\~]\.netrc\b"
-                   r"|\.docker[/\\]+config\.json|\.kube[/\\]+config"
-                   r"|Login Data|Local State|User Data[/\\]+Default|Firefox[/\\]+Profiles"
-                   r"|\blogins\.json\b|\bkey4\.db\b|\bcookies\.sqlite\b"
-                   r"|wallet\.dat|\bExodus[/\\]+|\bElectrum[/\\]+|nkbihfbeogaeaoehlefnkodbefgpgknn"
-                   r"|Local Storage[/\\]+leveldb|/etc/shadow\b|\.bash_history\b|\.zsh_history\b"
-                   r"|login\.keychain|\bCredRead\b|Get-StoredCredential|cmdkey\s+/list")
+# Hassas veri grupları. "cred" grubu (ör. ~/.netrc, ~/.pypirc) ağ kütüphanelerince
+# meşru olarak okunur; tek başına zayıf işarettir. Diğerleri güçlü işarettir.
+RX_SENS_SSH = _rx(r"(?<![\w])\.ssh\b|\bid_rsa\b|\bid_ed25519\b|\bid_ecdsa\b|\bauthorized_keys\b")
+RX_SENS_CLOUD = _rx(r"(?<![\w])\.aws\b[^\n]{0,20}credentials|\bAWS_SECRET_ACCESS_KEY\b.{0,40}\b(?:post|send|fetch)"
+                    r"|(?<![\w])\.(?:azure|config[/\\]+gcloud)\b|(?<![\w])\.kube\b[^\n]{0,6}config")
+RX_SENS_CRED = _rx(r"(?<![\w])\.(?:npmrc|pypirc|git-credentials|netrc)\b|(?<![\w])\.docker\b[^\n]{0,10}config\.json")
+RX_SENS_BROWSER = _rx(r"Login Data|Local State|User Data[/\\'\", ]+Default|Firefox[/\\'\", ]+Profiles"
+                      r"|\blogins\.json\b|\bkey4\.db\b|\bcookies\.sqlite\b")
+RX_SENS_WALLET = _rx(r"wallet\.dat|\bExodus[/\\'\"]|\bElectrum[/\\'\"]|nkbihfbeogaeaoehlefnkodbefgpgknn|\bMetaMask\b")
+RX_SENS_TOKEN = _rx(r"Local Storage[/\\'\", ]+leveldb")
+RX_SENS_SYSTEM = _rx(r"/etc/shadow\b|\.bash_history\b|\.zsh_history\b|login\.keychain|\bCredRead\b"
+                     r"|Get-StoredCredential|cmdkey\s+/list")
+SENSITIVE_GROUPS = [("SSH anahtarı", RX_SENS_SSH), ("bulut kimlik bilgisi", RX_SENS_CLOUD),
+                    ("tarayıcı verisi", RX_SENS_BROWSER), ("kripto cüzdan", RX_SENS_WALLET),
+                    ("Discord/uygulama token'ı", RX_SENS_TOKEN), ("sistem parolası/geçmişi", RX_SENS_SYSTEM)]
 RX_ENV_DUMP = _rx(r"JSON\.stringify\(\s*process\.env\s*\)|Object\.(?:keys|entries|values)\(\s*process\.env\s*\)"
                   r"|json\.dumps\(\s*(?:dict\()?\s*os\.environ|\bstr\(\s*os\.environ\s*\)"
                   r"|Get-ChildItem\s+env:|\bgci\s+env:|\bls\s+env:|GetEnvironmentVariables\(\)"
@@ -195,6 +204,99 @@ SECRET_RULES = [
      "olası parola/anahtar ataması"),
 ]
 SECRET_PLACEHOLDER = _rx(r"example|xxxx|your[_-]|<|\$\{|changeme|dummy|placeholder|redacted|\*\*\*|test|sample|fake")
+
+# Ön eleme (hız için): bir kalıp yalnız dosyanın küçük harfli hâlinde bu anahtar
+# sözcüklerden biri geçiyorsa çalıştırılır. Büyük/küçük harf duyarsız uzun
+# regex'leri her dosyada koşturmak binlerce dosyada çok yavaştı.
+GATES = {
+    RX_PIPE_SH: ("curl", "wget"), RX_SUBSHELL_DL: ("curl", "wget"),
+    RX_PS_PIPE_IEX: ("iex", "invoke-expression"),
+    RX_PS_IEX_DL: ("iex", "invoke-expression", "scriptblock"),
+    RX_LOLBIN_HIGH: ("certutil", "mshta", "regsvr32", "rundll32"), RX_BITS: ("bitsadmin",),
+    RX_PS_ENC: ("powershell", "pwsh"), RX_PS_HIDDEN: ("powershell", "pwsh"),
+    RX_IEX_ANY: ("iex", "invoke-expression"), RX_IEX_FULL: ("invoke-expression",),
+    RX_EXEC: ("exec", "eval", "function", "vm.run", "scriptblock", "invoke-expression"),
+    RX_DECODE: ("decode", "unhexlify", "fromhex", "decompress", "marshal", "atob", "frombase64",
+                "buffer.from", "unescape", "a2b_"),
+    RX_HEX_ESC: ("\\x", "\\u"), RX_CHARCODE: ("fromcharcode", "chr(", "[char]"), RX_OBF_IDENT: ("_0x",),
+    RX_NET: ("request", "urlopen", "http", "socket", "fetch", "axios", "net.", "dns.", "websocket",
+             "invoke-", "iwr", "irm", "webclient", "upload", "curl", "wget", "nc ", "/dev/tcp", "bitstransfer"),
+    RX_DOWNLOAD: ("urlopen", "urlretrieve", "http", "fetch", "download", "invoke-webrequest", "iwr",
+                  "curl", "wget"),
+    RX_PROC_EXEC: ("subprocess", "os.", "child_process", "execsync", "spawn", "start-process", "chmod",
+                   "exec", "eval", "invoke-expression", "iex"),
+    RX_EXFIL_ENDPOINT: ("discord", "telegram", "webhook", "pastebin", "hastebin", "transfer.sh", "ngrok",
+                        "interact.sh", "oast.", "burpcollaborator", "requestbin", "pipedream",
+                        "requestcatcher", "canarytokens"),
+    RX_RAW_IP_URL: ("http",),
+    RX_SENS_SSH: (".ssh", "id_rsa", "id_ed25519", "id_ecdsa", "authorized_keys"),
+    RX_SENS_CLOUD: (".aws", "aws_secret_access_key", ".azure", "gcloud", ".kube"),
+    RX_SENS_CRED: (".npmrc", ".pypirc", ".git-credentials", ".netrc", ".docker"),
+    RX_SENS_BROWSER: ("login data", "local state", "user data", "firefox", "logins.json", "key4.db",
+                      "cookies.sqlite"),
+    RX_SENS_WALLET: ("wallet.dat", "exodus", "electrum", "nkbihf", "metamask"),
+    RX_SENS_TOKEN: ("local storage",),
+    RX_SENS_SYSTEM: ("/etc/shadow", "_history", "keychain", "credread", "storedcredential", "cmdkey"),
+    RX_ENV_DUMP: ("process.env", "os.environ", "env:", "getenvironmentvariables", "printenv", "env |", "env|"),
+}
+for (_r, _m), _k in zip(PERSIST_RULES, (
+        ("schtasks",), ("scheduledtask",), ("currentversion",), ("startup",),
+        ("winlogon", "image file execution"), ("__eventfilter", "commandlineeventconsumer"),
+        ("crontab", "/etc/cron", "@reboot"), ("systemctl", "systemd", "autostart"),
+        ("launchagents", "launchdaemons"), ("bashrc", "zshrc", "profile"))):
+    GATES[_r] = _k
+for (_r, _m), _k in zip(SECRET_RULES, (
+        ("private key",), ("akia",), ("ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"), ("xox",),
+        ("sk-",), ("aiza",), ("glpat-",), ("npm_",), ("pypi-",), ("_live_",),
+        ("key", "secret", "token", "passw"))):
+    GATES[_r] = _k
+
+
+def _key_lines(rx: re.Pattern, text: str, low: str | None):
+    """Anahtar sözcüğün geçtiği satırların (başlangıç, bitiş) listesi.
+
+    None: ön eleme uygulanamaz, tüm metin aranmalı. Kalıplar tek satırlık
+    olduğundan yalnız bu satırlarda aramak yeterli ve çok daha hızlıdır.
+    """
+    keys = GATES.get(rx)
+    if low is None or not keys or len(low) != len(text):
+        return None
+    spans = set()
+    n = len(low)
+    for k in keys:
+        idx = low.find(k)
+        while idx != -1:
+            ls = low.rfind("\n", 0, idx) + 1
+            le = low.find("\n", idx)
+            le = n if le == -1 else le
+            spans.add((ls, le))
+            if len(spans) > 4000:
+                return None
+            idx = low.find(k, le)
+    return sorted(spans)
+
+
+def _gs(rx: re.Pattern, text: str, low: str | None = None):
+    """Ön elemeli search: ilk eşleşmeyi metin sırasıyla döndürür."""
+    spans = _key_lines(rx, text, low)
+    if spans is None:
+        return rx.search(text)
+    for ls, le in spans:
+        m = rx.search(text, ls, le)
+        if m:
+            return m
+    return None
+
+
+def _gf(rx: re.Pattern, text: str, low: str | None = None):
+    """Ön elemeli finditer."""
+    spans = _key_lines(rx, text, low)
+    if spans is None:
+        yield from rx.finditer(text)
+        return
+    for ls, le in spans:
+        yield from rx.finditer(text, ls, le)
+
 
 # npm kurulum betiklerinde sık görülen zararsız komutlar
 BENIGN_SCRIPT = _rx(
@@ -383,8 +485,9 @@ def iter_dir(root: str, include_all: bool, skipped: list, limit: int):
             if d == ".git":
                 yield from _iter_git_dir(full, rel, limit)
                 continue
-            if not include_all and (d in ("node_modules", "__pycache__")
-                                    or os.path.isfile(os.path.join(full, "pyvenv.cfg"))):
+            if d == "__pycache__" and not include_all:
+                continue  # Python'un kendi ürettiği önbellek
+            if not include_all and (d == "node_modules" or os.path.isfile(os.path.join(full, "pyvenv.cfg"))):
                 skipped.append(rel)
                 continue
             keep.append(d)
@@ -844,7 +947,7 @@ class Scanner:
         if name in LOCK_NAMES:
             self._secret_rules(path, text)
             return
-        if ext in DOC_EXT:
+        if ext in DOC_EXT or re.match(r"^\.[1-9]$", ext):  # belgeler ve man sayfaları
             self._doc_rules(path, text)
             self._secret_rules(path, text)
             return
@@ -958,18 +1061,20 @@ class Scanner:
 
     # -- belge kuralları ------------------------------------------------
     def _doc_rules(self, path, text):
+        low = text.lower()
         for rx, msg in REMOTE_RULES:
-            m = rx.search(text)
+            m = _gs(rx, text, low)
             if m:
                 self.add(LOW, "remote-exec", path, "belgede indir-çalıştır talimatı var; kopyalamadan önce inceleyin",
                          text, m.start())
                 break
-        m = RX_PS_ENC.search(text)
+        m = _gs(RX_PS_ENC, text, low)
         if m:
             self.add(LOW, "obfuscation", path, "belgede kodlanmış PowerShell komutu var", text, m.start())
 
     # -- kod kuralları --------------------------------------------------
     def _code_rules(self, path, text, ext, name):
+        low = text.lower()
         is_ps = ext in PS_EXT
         is_batch = ext in BATCH_EXT
         minified = name.endswith((".min.js", ".min.css")) or (
@@ -977,34 +1082,34 @@ class Scanner:
 
         # indir-çalıştır
         for rx, msg in REMOTE_RULES:
-            m = rx.search(text)
+            m = _gs(rx, text, low)
             if m:
                 self.add(MEDIUM, "remote-exec", path, msg, text, m.start())
                 break
-        m = RX_LOLBIN_HIGH.search(text)
+        m = _gs(RX_LOLBIN_HIGH, text, low)
         if m:
             self.add(HIGH, "remote-exec", path,
                      "Windows aracı kötüye kullanılıyor (certutil/mshta/regsvr32/rundll32 ile indirme/çözme)",
                      text, m.start())
-        m = RX_BITS.search(text)
+        m = _gs(RX_BITS, text, low)
         if m:
             self.add(MEDIUM, "remote-exec", path, "bitsadmin ile dosya indiriliyor", text, m.start())
 
         # PowerShell gizleme
-        m = RX_PS_ENC.search(text)
+        m = _gs(RX_PS_ENC, text, low)
         if m:
             self.add(HIGH, "obfuscation", path, "PowerShell -EncodedCommand: komut base64 ile gizlenmiş", text, m.start())
-        m = RX_PS_HIDDEN.search(text)
+        m = _gs(RX_PS_HIDDEN, text, low)
         if m:
             self.add(MEDIUM, "obfuscation", path, "PowerShell gizli pencerede çalıştırılıyor (-WindowStyle Hidden)",
                      text, m.start())
-        m = (RX_IEX_ANY if (is_ps or is_batch) else RX_IEX_FULL).search(text)
+        m = _gs((RX_IEX_ANY if (is_ps or is_batch) else RX_IEX_FULL), text, low)
         if m:
             self.add(MEDIUM, "obfuscation", path, "Invoke-Expression/iex: metni kod olarak çalıştırır", text, m.start())
 
         # çöz + çalıştır
         has_exec = has_decode = False
-        for i, m in enumerate(RX_EXEC.finditer(text)):
+        for i, m in enumerate(_gf(RX_EXEC, text, low)):
             has_exec = True
             if i > 300:
                 break
@@ -1015,13 +1120,15 @@ class Scanner:
                 self.add(HIGH, "obfuscation", path,
                          "kodlanmış içerik çözülüp çalıştırılıyor (exec/eval + base64/zlib/hex)", text, m.start())
                 break
-        dm = RX_DECODE.search(text)
+        dm = _gs(RX_DECODE, text, low)
         has_decode = dm is not None
         blob = None
         if not minified:
             for rx in (RX_B64_LONG, RX_HEX_LONG):
-                for bm in rx.finditer(text):
+                for bm in _gf(rx, text, low):
                     if text[max(0, bm.start() - 8):bm.start()].lower().endswith("base64,"):
+                        continue
+                    if len(set(bm.group(0))) < 12:  # 0000… gibi tekdüze veri kodlama değildir
                         continue
                     blob = bm
                     break
@@ -1033,52 +1140,58 @@ class Scanner:
                          "uzun kodlanmış veri + çözme + exec/eval aynı dosyada", text, blob.start(),
                          evidence=text[blob.start():blob.start() + 40] + "…")
             else:
-                self.add(MEDIUM, "obfuscation", path, "aynı dosyada çözme (base64/zlib) ve exec/eval var", text, dm.start())
+                self.add(LOW, "obfuscation", path, "aynı dosyada çözme (base64/zlib) ve exec/eval var", text, dm.start())
         elif blob is not None:
             self.add(LOW, "obfuscation", path, f"uzun kodlanmış dizi ({blob.end() - blob.start()} karakter)",
                      text, blob.start(), evidence=text[blob.start():blob.start() + 40] + "…")
-        m = RX_HEX_ESC.search(text)
+        m = _gs(RX_HEX_ESC, text, low)
         if m:
             self.add(MEDIUM, "obfuscation", path, "uzun \\x/\\u kaçış dizisi (gizlenmiş metin)", text, m.start(),
                      evidence=text[m.start():m.start() + 40] + "…")
-        m = RX_CHARCODE.search(text)
+        m = _gs(RX_CHARCODE, text, low)
         if m:
             self.add(MEDIUM, "obfuscation", path, "karakter kodlarından metin kuruluyor (fromCharCode/chr zinciri)",
                      text, m.start())
-        idents = RX_OBF_IDENT.findall(text)
+        idents = RX_OBF_IDENT.findall(text) if '_0x' in low else []
         if len(idents) >= 10:
-            m = RX_OBF_IDENT.search(text)
+            m = _gs(RX_OBF_IDENT, text, low)
             self.add(MEDIUM, "obfuscation", path, f"JavaScript karartıcı izleri ({len(idents)} adet _0x… adı)",
                      text, m.start())
 
         # veri sızdırma
-        net = RX_NET.search(text)
-        sens = RX_SENSITIVE.search(text)
-        endpoint = RX_EXFIL_ENDPOINT.search(text)
-        envd = RX_ENV_DUMP.search(text)
-        if sens and (net or endpoint):
-            self.add(HIGH, "exfil", path,
-                     "hassas dosya/veri okuma (SSH, bulut anahtarı, tarayıcı, cüzdan) + ağ erişimi aynı dosyada",
+        net = _gs(RX_NET, text, low)
+        endpoint = _gs(RX_EXFIL_ENDPOINT, text, low)
+        envd = _gs(RX_ENV_DUMP, text, low)
+        groups = [(name, m) for name, rx in SENSITIVE_GROUPS for m in [_gs(rx, text, low)] if m]
+        cred = _gs(RX_SENS_CRED, text, low)
+        sens = groups[0][1] if groups else cred
+        names = ", ".join(n for n, _m in groups) or "kimlik dosyası (.netrc/.npmrc vb.)"
+        if endpoint and (groups or cred or envd):
+            self.add(HIGH, "exfil", path, f"hassas veri ({names if sens else 'ortam değişkenleri'}) "
+                     "bilinen veri toplama adresine (webhook/paste/tünel) gidiyor", text, endpoint.start())
+        elif net and (len(groups) >= 2 or (groups and cred)):
+            self.add(HIGH, "exfil", path, f"birden çok hassas veri türü okunuyor ({names}) + ağ erişimi",
                      text, sens.start())
-        elif endpoint and envd:
-            self.add(HIGH, "exfil", path, "ortam değişkenleri toplanıp bilinen veri toplama adresine gidiyor",
-                     text, endpoint.start())
+        elif net and groups:
+            self.add(MEDIUM, "exfil", path, f"hassas veri okunuyor ({names}) + ağ erişimi aynı dosyada",
+                     text, sens.start())
         elif endpoint:
             self.add(MEDIUM, "exfil", path, "bilinen veri toplama adresi (webhook/paste/tünel) kullanılıyor",
                      text, endpoint.start())
         elif envd and net:
             self.add(MEDIUM, "exfil", path, "tüm ortam değişkenleri okunuyor + ağ erişimi var", text, envd.start())
         elif sens:
-            self.add(LOW, "exfil", path, "hassas dosya yolu geçiyor (ağ erişimi görülmedi)", text, sens.start())
+            self.add(LOW, "exfil", path, f"hassas dosya yolu geçiyor ({names})"
+                     + (" + ağ erişimi" if net else " (ağ erişimi görülmedi)"), text, sens.start())
         if net:
-            ip = RX_RAW_IP_URL.search(text)
+            ip = _gs(RX_RAW_IP_URL, text, low)
             if ip:
                 self.add(LOW, "exfil", path, "doğrudan IP adresine bağlantı", text, ip.start())
 
         # kalıcılık
-        download = RX_DOWNLOAD.search(text)
+        download = _gs(RX_DOWNLOAD, text, low)
         for rx, msg in PERSIST_RULES:
-            m = rx.search(text)
+            m = _gs(rx, text, low)
             if m:
                 sev = HIGH if download else MEDIUM
                 self.add(sev, "persistence", path, msg + (" + dosya indirme" if download else ""), text, m.start())
@@ -1089,14 +1202,15 @@ class Scanner:
             flags.add("net")
         if download:
             flags.add("download")
-        if RX_PROC_EXEC.search(text):
+        if _gs(RX_PROC_EXEC, text, low):
             flags.add("proc_exec")
         if flags:
             self.flags[path] = flags
 
     def _secret_rules(self, path, text):
+        low = text.lower()
         for rx, msg in SECRET_RULES:
-            for m in rx.finditer(text):
+            for m in _gf(rx, text, low):
                 val = m.group(m.lastindex or 0)
                 if SECRET_PLACEHOLDER.search(val) or SECRET_PLACEHOLDER.search(m.group(0)):
                     continue
@@ -1575,8 +1689,8 @@ def _eval_git(args, cwd, ev, do_clone):
         if not a.startswith("-"):
             pos.append(a)
         j += 1
-    if not pos:
-        return
+    if not pos or any(s >= HIGH and l == "git clone" for s, l, _m in ev.items):
+        return  # komut zaten engellenecek; ağa çıkmaya gerek yok
     url = pos[0]
     if "::" in url.split("/")[0]:
         ev.add(HIGH, f"git clone {url[:60]}", "git 'ext::'/'fd::' adresi komut çalıştırır.")

@@ -83,6 +83,24 @@ class VerdictTests(TmpMixin, unittest.TestCase):
         self.assertEqual(res.verdict, "KIRMIZI")
         self.assertIn("exfil", self.cats(res, rg.HIGH))
 
+    def test_single_sensitive_plus_network_is_yellow(self):
+        res = self.scan(fx.PY_SINGLE_SENSITIVE)
+        self.assertEqual(res.verdict, "SARI")
+
+    def test_netrc_reading_client_is_green(self):
+        res = self.scan(fx.PY_NETRC_CLIENT)
+        self.assertEqual(res.verdict, "YEŞİL", [f.to_dict() for f in res.findings])
+
+    def test_unicode_tables_and_zero_blobs_not_flagged(self):
+        table = "T = '" + "".join("\\u%04x" % c for c in range(0x0450, 0x0490)) + "'\n"
+        zeros = "Z = '" + "0" * 300 + "'\nexec('x=1')\nimport base64\nbase64.b64decode('')\n"
+        res = self.scan({"tablo.py": table, "sifir.py": zeros})
+        self.assertEqual(res.verdict, "YEŞİL", [f.to_dict() for f in res.findings])
+
+    def test_ascii_hex_escapes_flagged(self):
+        esc = "s = '" + "".join("\\x%02x" % b for b in b"gizli metin " * 5) + "'\n"
+        self.assertEqual(self.scan({"a.js": esc}).verdict, "SARI")
+
     def test_exec_base64_is_red(self):
         res = self.scan(fx.PY_EXEC_B64)
         self.assertEqual(res.verdict, "KIRMIZI")

