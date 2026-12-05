@@ -171,28 +171,43 @@ komutlarda ~0,1 sn, proje taramasında dosya sayısına göre birkaç saniye,
 
 ### Claude Code'a kurdurmak
 
-Evet, çalışır. Claude Code repoyu klonlayabilir, testleri çalıştırabilir ve
-kancayı `~/.claude/settings.json` dosyasına ekleyebilir. Claude'a şunu yapıştırmanız
-yeterli:
+Claude Code'a tek satır yazmanız yeterli:
 
 ```text
-https://github.com/birolisik/repo-guard reposunu klonla ve README'ye göre kur:
-1. Python sürümünü kontrol et ve testleri çalıştır (python -m unittest discover -s tests).
-2. Kancayı ~/.claude/settings.json dosyasına ekle: mevcut ayarları ve kancaları
-   koru, repo_guard.py'nin tam yolunu düz eğik çizgiyle (/) yaz, bu bilgisayarda
-   çalışan Python komutunu kullan (python, py ya da python3), timeout 120 olsun.
-3. Dosyaya yazmadan önce ekleyeceğin bölümü bana göster ve onayımı bekle.
-4. Bitince şu komutla dene: python repo_guard.py check-cmd "pip install reqeusts"
+https://github.com/birolisik/repo-guard reposunu README'deki adımlarla kur.
 ```
+
+Claude ayar dosyasını değiştirmeden önce Claude Code kendi onay penceresini açar;
+"Evet" demeniz yeterli. Kurulum bir kez yapılır: bundan sonra Claude'un
+çalıştırdığı her `git clone`, `npm install`, `pip install` ve `curl | sh`
+kendiliğinden taranır.
+
+**Claude için kurulum adımları** (Claude bu bölümü okuyup sırayla uygular):
+
+1. Repoyu kalıcı bir klasöre klonla (geçici klasöre değil; kanca bu dosyayı her
+   komutta çalıştıracak). Örnek: kullanıcının ana klasöründe `repo-guard`.
+2. Bu bilgisayarda çalışan Python komutunu bul (`python`, `py` ya da `python3`;
+   sürüm 3.8 veya üstü olmalı) ve testleri çalıştır:
+   `<python> -m unittest discover -s tests`. Testler geçmezse dur ve kullanıcıya söyle.
+3. Kancayı `~/.claude/settings.json` dosyasına ekle (Windows'ta
+   `%USERPROFILE%\.claude\settings.json`). Dosyadaki diğer ayarları ve kancaları
+   koru; varsa mevcut `hooks.PreToolUse` listesine bu nesneyi ekle, aynı kanca
+   zaten varsa ikinci kez ekleme. Komutta 2. adımda bulduğun Python komutunu ve
+   `repo_guard.py`'nin tam yolunu düz eğik çizgiyle (`/`) yaz. Biçim aşağıdaki
+   [Kancayı ekleme (elle)](#kancayı-ekleme-elle) bölümündeki örnekle aynı,
+   `timeout` 120 olsun.
+4. Ayar dosyasına yazdığın komutu birebir, şu girdiyi stdin'den vererek çalıştır;
+   çıktıda `"permissionDecision": "ask"` görmelisin:
+   `{"tool_name":"Bash","cwd":".","tool_input":{"command":"pip install reqeusts"}}`
+   Bu yalnız kancayı dener, hiçbir şey kurmaz.
+5. Kullanıcıya kurulumun bittiğini ve kancanın Claude Code yeniden başlatılınca
+   devreye gireceğini söyle.
 
 Bilmeniz gerekenler:
 
-- **Ayar dosyasını Claude değiştirir, onayı siz verirsiniz.** Yukarıdaki 3. madde
-  bu yüzden var; eklenen bölüm aşağıdaki örnekle aynı biçimde olmalı.
 - **Python komutunun adı sisteme göre değişir:** Windows'ta genelde `python` ya da
   `py`, macOS ve Linux'ta `python3`. Yanlış ad yazılırsa kanca hata verir ama
-  komutları engellemez, yani koruma olmadan devam edilir. 4. maddedeki deneme bunu
-  ortaya çıkarır.
+  komutları engellemez, yani koruma olmadan devam edilir. 4. adım bunu yakalar.
 - **Kanca, Claude Code yeniden başlatılınca etkinleşir.**
 - **Güncelleme:** Kanca kuruluyken repo-guard'ın *başka bir sürümünü* Claude'a
   `git clone` ettirirseniz kanca bunu KIRMIZI bulup engeller (aşağıdaki
