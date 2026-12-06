@@ -1,5 +1,7 @@
 # repo-guard
 
+[English](README.md) | **Türkçe**
+
 Dışarıdan gelen kodu (GitHub reposu, npm/pip paketi, internetten indirilen
 betik) **kurmadan önce** tarayan, tek dosyalık, bağımlılıksız bir Python aracı.
 
@@ -8,9 +10,12 @@ betik) **kurmadan önce** tarayan, tek dosyalık, bağımlılıksız bir Python 
 - **Paketi değil reponun tamamını tarar:** kurulumda kendiliğinden çalışan
   betikler, dışarı veri gönderen kod, gizlenmiş (karartılmış) kod, ikili dosyalar,
   git hook'ları, kalıcılık (açılışta çalışma) kayıtları ve sızmış anahtarlar.
-- **Temizse sessiz, mesajlar Türkçe:** Claude Code kancası temiz komutta hiçbir şey
-  yazmaz (sıfır token); şüphelide sorar, zararlıda engeller. Tarama yapay zekâ
-  kullanmaz, tamamen bilgisayarınızda çalışır (bkz. [Token maliyeti](#token-maliyeti)).
+- **Temizse sessiz:** Claude Code kancası temiz komutta hiçbir şey yazmaz (sıfır
+  token); şüphelide sorar, zararlıda engeller. Tarama yapay zekâ kullanmaz,
+  tamamen bilgisayarınızda çalışır (bkz. [Token maliyeti](#token-maliyeti)).
+- **İki dilli:** Çıktı İngilizce ya da Türkçedir. Sistem diliniz Türkçeyse
+  kendiliğinden Türkçe yazar; `--lang tr` ile her zaman Türkçe seçilebilir
+  (bkz. [Dil](#dil)).
 - **Claude'a kurdurulabilir:** "bunu kur" demeniz yeterli (bkz.
   [Claude Code'a kurdurmak](#claude-codea-kurdurmak)).
 - **Taranan kod hiçbir zaman çalıştırılmaz.** Yalnız metin olarak okunur.
@@ -71,18 +76,36 @@ Seçenekler:
 
 | Seçenek | Ne yapar |
 |---|---|
-| `--json` | Makine okunur çıktı (ASCII, her ortamda bozulmaz) |
+| `--json` | Makine okunur çıktı (ASCII, her ortamda bozulmaz). `verdict` alanı dilden bağımsız `green`/`yellow`/`red`, `verdict_label` seçilen dilde |
 | `-v`, `--verbose` | Düşük önemliler dahil tüm bulgular ve ilgili satır |
 | `--all` | `node_modules` ve Python sanal ortamlarını da tara (varsayılan: atla) |
 | `--ignore KALIP` | Sizin verdiğiniz kalıba uyan yolları yok say (ör. `--ignore "docs/*"`) |
 | `--respect-repo-ignore` | Taranan reponun kendi `.repoguardignore` dosyasını dikkate al |
 | `--branch DAL` | git adresi için dal/etiket |
 | `--max-file-mb N` | Bundan büyük dosyaların içeriğine bakılmaz (varsayılan 3 MB) |
+| `--lang tr` / `--lang en` | Çıktı dili (bkz. [Dil](#dil)) |
 
 Bir komutun kancada ne alacağını görmek için:
 
 ```powershell
 python repo_guard.py check-cmd "npm install lodahs"
+```
+
+### Dil
+
+Çıktı İngilizce ya da Türkçedir. Dil şu sırayla belirlenir:
+
+1. `--lang tr` ya da `--lang en` (komut satırının herhangi bir yerinde; `hook` dahil)
+2. `REPO_GUARD_LANG=tr` ortam değişkeni
+3. Sistem dili: macOS/Linux'ta `LC_ALL`, `LC_MESSAGES`, `LANG`; Windows'ta
+   arayüz dili ya da bölge biçimi Türkçeyse Türkçe
+4. Hiçbiri değilse İngilizce
+
+Windows'unuz İngilizceyse ve Türkçe çıktı istiyorsanız komuta `--lang tr` ekleyin
+ya da bir kez şunu çalıştırın (yeni açılan terminallerde geçerli olur):
+
+```powershell
+setx REPO_GUARD_LANG tr
 ```
 
 ### Örnek çıktılar
@@ -108,7 +131,7 @@ Taranan: 5 dosya (3 metin, 2 ikili)
 [ORTA] bin/tool.exe — ikili dosya: Windows çalıştırılabilir (PE/EXE/DLL); kaynak kodu görülemez
 [ORTA] package.json:1 — paket adı: bağımlılık 'lodahs' popüler 'lodash' paketine çok benziyor (taklit paket olabilir)
 [ORTA] requirements.txt:1 — paket adı: bağımlılık 'reqeusts' popüler 'requests' paketine çok benziyor (taklit paket olabilir)
-[ORTA] scripts/kur.ps1:1 — kalıcılık: zamanlanmış görev oluşturuyor (schtasks)
+[ORTA] scripts/setup-task.ps1:1 — kalıcılık: zamanlanmış görev oluşturuyor (schtasks)
 Öneri: İşaretli dosyaları açıp okuyun; emin değilseniz kurmayın.
 ```
 
@@ -160,7 +183,7 @@ sınırı ve faturası buna göre hesaplanır. repo-guard'ın token'a etkisi:
 |---|---|
 | Komut kancanın ilgilendiği türden değil (`ls`, `git status`, `npm run build`…) | **Hiçbir şey.** Kanca birkaç milisaniyede çıkar |
 | Komut tarandı, sonuç YEŞİL | **Hiçbir şey.** Kanca boş çıktıyla biter |
-| SARI ya da KIRMIZI | Yalnız 2–8 satırlık Türkçe gerekçe |
+| SARI ya da KIRMIZI | Yalnız 2–8 satırlık gerekçe |
 | `scan` komutunu Claude'a çalıştırırsanız | 6–15 satırlık özet (`--verbose` ile daha uzun) |
 
 Taramanın kendisi yapay zekâ kullanmaz: kalıp eşleştirme yapan yerel bir Python
@@ -195,7 +218,9 @@ kendiliğinden taranır.
    zaten varsa ikinci kez ekleme. Komutta 2. adımda bulduğun Python komutunu ve
    `repo_guard.py`'nin tam yolunu düz eğik çizgiyle (`/`) yaz. Biçim aşağıdaki
    [Kancayı ekleme (elle)](#kancayı-ekleme-elle) bölümündeki örnekle aynı,
-   `timeout` 120 olsun.
+   `timeout` 120 olsun. Kullanıcı seninle Türkçe konuşuyorsa komutun sonuna
+   `--lang tr` ekle (`... repo_guard.py hook --lang tr`); böylece sistem dili
+   İngilizce olsa da gerekçeler Türkçe gelir.
 4. Ayar dosyasına yazdığın komutu birebir, şu girdiyi stdin'den vererek çalıştır;
    çıktıda `"permissionDecision": "ask"` görmelisin:
    `{"tool_name":"Bash","cwd":".","tool_input":{"command":"pip install reqeusts"}}`
@@ -249,7 +274,8 @@ Bilmeniz gerekenler:
    ```
 
    `timeout` saniyedir. `git clone` ön taraması büyük repolarda zaman alabilir;
-   120 sn önerilir.
+   120 sn önerilir. Gerekçelerin her zaman Türkçe gelmesi için komutun sonuna
+   `--lang tr` ekleyebilirsiniz.
 
 3. Claude Code'u yeniden başlatın. Denemek için Claude'dan şu komutu
    çalıştırmasını isteyin; onay sorusu gelmeli:
@@ -265,13 +291,13 @@ Bilmeniz gerekenler:
 Kanca girdisini elle verip denemek (Claude Code olmadan):
 
 ```powershell
-'{"tool_name":"Bash","cwd":"C:/","tool_input":{"command":"pip install reqeusts"}}' | python repo_guard.py hook
+'{"tool_name":"Bash","cwd":"C:/","tool_input":{"command":"pip install reqeusts"}}' | python repo_guard.py hook --lang tr
 ```
 
 ### Örnek kanca çıktıları
 
 Aşağıdakiler kanca girdisi JSON'u stdin'den verilerek Windows PowerShell 5.1'de
-alındı (`permissionDecisionReason` alanı okunaklı gösterildi):
+`--lang tr` ile alındı (`permissionDecisionReason` alanı okunaklı gösterildi):
 
 **Temiz — `npm install lodash`**: çıktı yok, çıkış kodu 0 (~0,15 sn).
 
@@ -306,6 +332,7 @@ repo-guard KIRMIZI: komut engellendi.
 |---|---|---|
 | `REPO_GUARD_NO_CLONE=1` | kapalı | Kanca `git clone` / git bağımlılıklarını önceden klonlayıp taramaz (sessizce geçer) |
 | `REPO_GUARD_CLONE_TIMEOUT` | `90` | Ön klonlama için saniye sınırı; aşılırsa SARI ("önceden taranamadı") |
+| `REPO_GUARD_LANG` | sistem dili | `tr` ya da `en`: çıktı dili (`--lang` verilirse o geçerli) |
 
 ---
 
@@ -374,7 +401,7 @@ için `git clone` yerine mevcut klasörde `git pull` kullanın.
 |---|---|---|
 | **GuardDog** (Datadog) | PyPI/npm paketlerini Semgrep ve YARA kurallarıyla tarar | pip ile kurulum ve bağımlılıklar gerekir; repo-guard tek dosya, bağımlılıksız |
 | **Aikido Safe Chain** | npm/pip komutlarını sarıp paketleri çevrimiçi zararlı yazılım veritabanına sorar | repo-guard çevrimdışı; paket itibarı değil, elinizdeki reponun **tamamını** inceler |
-| **AgentGuard** ve benzeri ajan korumaları | Yapay zekâ ajanının çalıştırdığı komutları kurallarla denetler | repo-guard komutun hedefini (repo, klasör, arşiv) içerik olarak tarar; temiz sonuçta tamamen sessizdir, mesajlar Türkçedir |
+| **AgentGuard** ve benzeri ajan korumaları | Yapay zekâ ajanının çalıştırdığı komutları kurallarla denetler | repo-guard komutun hedefini (repo, klasör, arşiv) içerik olarak tarar; temiz sonuçta tamamen sessizdir, mesajlar Türkçe ya da İngilizcedir |
 
 repo-guard paket itibar verisini yeniden üretmeye çalışmaz. Bu araçlarla
 **birlikte** kullanılabilir: kayıt (registry) paketleri için itibar tabanlı bir
@@ -415,7 +442,7 @@ araç, indirdiğiniz repo ve betikler için repo-guard.
 python -m unittest discover -s tests -v
 ```
 
-- `tests/test_scanner.py`: tarayıcı, arşivler, ignore davranışı, çıkış kodları, git ön klonlaması (yerel depoyla)
+- `tests/test_scanner.py`: tarayıcı, arşivler, ignore davranışı, çıkış kodları, dil seçimi, git ön klonlaması (yerel depoyla)
 - `tests/test_hook.py`: kanca; girdi JSON'u stdin'den verilir, gerçek Claude Code ayarı kullanılmaz
 - `tests/fixtures.py`: zararsız örnekler (yalnız kalıbı taşır)
 
