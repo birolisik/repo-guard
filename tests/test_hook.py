@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Claude Code kancası testleri: kanca girdisi JSON'u stdin'den verilir.
+"""Claude Code hook tests: the hook input JSON is fed on stdin.
 
-Gerçek bir Claude Code ayarı kullanılmaz; ağa çıkılmaz (git testleri yerel
-depolarla yapılır).
+No real Claude Code settings are used and nothing goes online (git tests use
+local repos).
 """
 import io
 import json
@@ -23,6 +23,7 @@ import repo_guard as rg  # noqa: E402
 import fixtures as fx  # noqa: E402
 
 SCRIPT = os.path.join(ROOT, "repo_guard.py")
+rg.set_lang("en")
 
 
 def hook_input(command, cwd, tool="Bash"):
@@ -37,9 +38,10 @@ class HookBase(unittest.TestCase):
 
     def tearDown(self):
         rg._rmtree(self.tmp)
+        rg.set_lang("en")
 
     def run_hook(self, command, cwd=None, tool="Bash", raw=None):
-        """Kancayı süreç içinde çalıştırır; (karar, gerekçe) ya da (None, '') döndürür."""
+        """Runs the hook in-process; returns (decision, reason) or (None, '')."""
         data = raw if raw is not None else json.dumps(hook_input(command, cwd or self.tmp, tool)).encode("utf-8")
         out = io.StringIO()
         code = rg.hook_main(stdin=io.BytesIO(data), stdout=out)
@@ -47,7 +49,7 @@ class HookBase(unittest.TestCase):
         text = out.getvalue()
         if not text:
             return None, ""
-        text.encode("ascii")  # çıktı saf ASCII JSON olmalı
+        text.encode("ascii")  # the output must be pure ASCII JSON
         payload = json.loads(text)["hookSpecificOutput"]
         self.assertEqual(payload["hookEventName"], "PreToolUse")
         return payload["permissionDecision"], payload["permissionDecisionReason"]
@@ -76,7 +78,7 @@ class SilentWhenClean(HookBase):
         self.assertEqual(self.run_hook(None, raw=raw), (None, ""))
 
     def test_malformed_input_is_silent(self):
-        self.assertEqual(self.run_hook(None, raw=b"{bozuk json"), (None, ""))
+        self.assertEqual(self.run_hook(None, raw=b"{broken json"), (None, ""))
         self.assertEqual(self.run_hook(None, raw=b""), (None, ""))
 
 
@@ -112,7 +114,7 @@ class AskOnSuspicious(HookBase):
         self.assertEqual(self.run_hook(cmd, tool="PowerShell")[0], "ask")
 
     def test_download_then_run(self):
-        cmd = f"{fx.CURL} -o kur.sh {fx.SAFE_URL} && bash kur.sh"
+        cmd = f"{fx.CURL} -o setup.sh {fx.SAFE_URL} && bash setup.sh"
         self.assertEqual(self.run_hook(cmd)[0], "ask")
 
     def test_bash_c_wrapper(self):
@@ -120,13 +122,13 @@ class AskOnSuspicious(HookBase):
         self.assertEqual(self.run_hook(cmd)[0], "ask")
 
     def test_npm_install_url_tarball(self):
-        self.assertEqual(self.run_hook("npm install https://example.invalid/paket.tgz")[0], "ask")
+        self.assertEqual(self.run_hook("npm install https://example.invalid/pkg.tgz")[0], "ask")
 
     def test_unreachable_clone_asks(self):
-        url = "file:///" + os.path.join(self.tmp, "yok.git").replace("\\", "/").lstrip("/")
+        url = "file:///" + os.path.join(self.tmp, "missing.git").replace("\\", "/").lstrip("/")
         decision, reason = self.run_hook(f"git clone {url}")
         self.assertEqual(decision, "ask")
-        self.assertIn("taranamadı", reason)
+        self.assertIn("could not be scanned", reason)
 
 
 class DenyOnMalicious(HookBase):
@@ -134,7 +136,7 @@ class DenyOnMalicious(HookBase):
         self.assertEqual(self.run_hook(f"{fx.CURL} {fx.TEST_IP_URL} {fx.PIPE_BASH}")[0], "deny")
 
     def test_encoded_powershell(self):
-        cmd = f"{fx.POWERSHELL} -NoProfile {fx.ENC_FLAG} {fx.ps_encoded('Write-Output merhaba')}"
+        cmd = f"{fx.POWERSHELL} -NoProfile {fx.ENC_FLAG} {fx.ps_encoded('Write-Output hello')}"
         self.assertEqual(self.run_hook(cmd, tool="PowerShell")[0], "deny")
 
     def test_npm_install_in_malicious_project(self):
@@ -159,43 +161,45 @@ class DenyOnMalicious(HookBase):
         self.assertEqual(self.run_hook("git clone -u 'touch x' https://example.invalid/r.git")[0], "deny")
 
 
-@unittest.skipUnless(shutil.which("git"), "git yok")
+@unittest.skipUnless(shutil.which("git"), "git not installed")
 class GitCloneHook(HookBase):
     def make_repo(self, files, name):
         repo = self.tree(files, name)
         env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
                    GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
         for cmd in (["git", "init", "-q"], ["git", "add", "-A"],
-                    ["git", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "ilk"]):
+                    ["git", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "first"]):
             subprocess.run(cmd, cwd=repo, check=True, env=env, capture_output=True)
         return repo
 
     def test_clone_clean_repo_silent(self):
-        src = self.make_repo(fx.CLEAN, "temiz")
-        self.assertEqual(self.run_hook(f'git clone "{src}" kopya'), (None, ""))
-        self.assertFalse(os.path.exists(os.path.join(self.tmp, "kopya")))  # kanca klonu bırakmaz
+        src = self.make_repo(fx.CLEAN, "clean")
+        self.assertEqual(self.run_hook(f'git clone "{src}" copy'), (None, ""))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "copy")))  # the hook leaves no clone behind
 
     def test_clone_malicious_repo_denied(self):
-        src = self.make_repo(fx.NPM_REF_EXFIL, "kotu")
+        src = self.make_repo(fx.NPM_REF_EXFIL, "bad")
         url = "file:///" + src.replace("\\", "/").lstrip("/")
-        decision, reason = self.run_hook(f"git clone --depth 1 {url} kopya && cd kopya && npm install")
+        decision, reason = self.run_hook(f"git clone --depth 1 {url} copy && cd copy && npm install")
         self.assertEqual(decision, "deny")
         self.assertIn("setup.js", reason)
 
     def test_clone_scan_can_be_disabled(self):
-        src = self.make_repo(fx.NPM_CURL_SH, "kotu2")
+        src = self.make_repo(fx.NPM_CURL_SH, "bad2")
         with mock.patch.dict(os.environ, {"REPO_GUARD_NO_CLONE": "1"}):
             self.assertEqual(self.run_hook(f'git clone "{src}"'), (None, ""))
 
 
 class HookSubprocess(HookBase):
-    """Claude Code'un yaptığı gibi: ayrı süreç, JSON stdin, çıktı stdout."""
+    """The way Claude Code runs it: separate process, JSON on stdin, output on stdout."""
 
-    def call(self, command, tool="Bash"):
+    def call(self, command, tool="Bash", lang="en", extra_args=()):
         data = json.dumps(hook_input(command, self.tmp, tool)).encode("utf-8")
         env = dict(os.environ)
         env.pop("PYTHONIOENCODING", None)
-        p = subprocess.run([sys.executable, SCRIPT, "hook"], input=data, capture_output=True, env=env, timeout=60)
+        env["REPO_GUARD_LANG"] = lang
+        p = subprocess.run([sys.executable, SCRIPT, "hook", *extra_args], input=data, capture_output=True,
+                           env=env, timeout=60)
         self.assertEqual(p.returncode, 0, p.stderr)
         return p.stdout
 
@@ -203,9 +207,17 @@ class HookSubprocess(HookBase):
         self.assertEqual(self.call("npm install lodash"), b"")
         ask = json.loads(self.call("pip install reqeusts"))["hookSpecificOutput"]
         self.assertEqual(ask["permissionDecision"], "ask")
-        self.assertIn("ı", ask["permissionDecisionReason"])  # Türkçe harfler korunur
+        self.assertIn("YELLOW", ask["permissionDecisionReason"])
         deny = json.loads(self.call(f"{fx.CURL} {fx.TEST_IP_URL} {fx.PIPE_SH}"))["hookSpecificOutput"]
         self.assertEqual(deny["permissionDecision"], "deny")
+        self.assertIn("RED", deny["permissionDecisionReason"])
+
+    def test_turkish_reason_keeps_letters(self):
+        ask = json.loads(self.call("pip install reqeusts", lang="tr"))["hookSpecificOutput"]
+        self.assertIn("SARI", ask["permissionDecisionReason"])
+        self.assertIn("ı", ask["permissionDecisionReason"])  # Turkish letters survive the ASCII JSON
+        ask = json.loads(self.call("pip install reqeusts", lang="en", extra_args=("--lang", "tr")))
+        self.assertIn("SARI", ask["hookSpecificOutput"]["permissionDecisionReason"])
 
 
 if __name__ == "__main__":

@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""repo-guard: dışarıdan gelen kodu kurmadan önce tarayan, bağımlılıksız tarayıcı.
+"""repo-guard: a dependency-free scanner that checks outside code before you install it.
 
-Kullanım:
-  python repo_guard.py scan <klasör | zip/tar | git-url> [--json] [--verbose]
-  python repo_guard.py check-cmd "<komut>" [--cwd KLASÖR] [--json]
-  python repo_guard.py hook        # Claude Code PreToolUse kancası (JSON stdin'den)
+Usage:
+  python repo_guard.py scan <folder | zip/tar | git-url> [--json] [--verbose]
+  python repo_guard.py check-cmd "<command>" [--cwd FOLDER] [--json]
+  python repo_guard.py hook        # Claude Code PreToolUse hook (JSON on stdin)
+  Any subcommand accepts --lang en|tr (default: system language, else English).
 
-Çıkış kodları: 0 = YEŞİL, 1 = SARI, 2 = KIRMIZI, 3 = araç hatası.
+Exit codes: 0 = GREEN, 1 = YELLOW, 2 = RED, 3 = tool error.
 
-Yalnız Python standart kütüphanesini kullanır; ağa yalnız git URL'si
-verildiğinde (git clone için) çıkar. Taranan kod hiçbir zaman çalıştırılmaz.
+Uses only the Python standard library. It goes online only when given a git
+URL (for git clone). Scanned code is never executed.
 """
 from __future__ import annotations
 
@@ -32,28 +33,108 @@ from dataclasses import dataclass, field
 __version__ = "0.1.0"
 
 # ---------------------------------------------------------------------------
-# Önem dereceleri ve kategoriler
+# Output language: English by default, Turkish when the system language is
+# Turkish. Override with --lang en|tr or REPO_GUARD_LANG=en|tr.
+# ---------------------------------------------------------------------------
+LANGS = ("en", "tr")
+_lang = None
+
+
+def _norm_lang(value) -> str | None:
+    v = (value or "").strip().lower()
+    if v.startswith("tr"):
+        return "tr"
+    if v.startswith("en"):
+        return "en"
+    return None
+
+
+def _detect_lang() -> str:
+    explicit = _norm_lang(os.environ.get("REPO_GUARD_LANG"))
+    if explicit:
+        return explicit
+    # POSIX precedence: LC_ALL > LC_MESSAGES > LANG
+    for var in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        val = os.environ.get(var, "")
+        if val and val != "POSIX" and not val.startswith("C"):
+            return _norm_lang(val) or "en"
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            k32 = ctypes.windll.kernel32
+            if k32.GetUserDefaultUILanguage() & 0x3FF == 0x1F:  # LANG_TURKISH
+                return "tr"
+            buf = ctypes.create_unicode_buffer(85)
+            if k32.GetUserDefaultLocaleName(buf, 85) and _norm_lang(buf.value) == "tr":
+                return "tr"
+        except (AttributeError, OSError, ValueError):
+            pass
+    return "en"
+
+
+def set_lang(value) -> str:
+    """Sets the output language ('en' or 'tr'); None means auto-detect again."""
+    global _lang
+    _lang = None if value is None else (_norm_lang(value) or "en")
+    return get_lang()
+
+
+def get_lang() -> str:
+    global _lang
+    if _lang is None:
+        _lang = _detect_lang()
+    return _lang
+
+
+def _t(en: str, tr: str) -> str:
+    return tr if get_lang() == "tr" else en
+
+
+def _s(n: int) -> str:
+    """English plural suffix."""
+    return "" if n == 1 else "s"
+
+
+def _p(pair) -> str:
+    """Resolves an (english, turkish) pair."""
+    return _t(pair[0], pair[1])
+
+
+# ---------------------------------------------------------------------------
+# Severities and categories
 # ---------------------------------------------------------------------------
 LOW, MEDIUM, HIGH = 1, 2, 3
 SEV_EN = {LOW: "low", MEDIUM: "medium", HIGH: "high"}
-SEV_TR = {LOW: "DÜŞÜK", MEDIUM: "ORTA", HIGH: "YÜKSEK"}
-VERDICT_TR = {0: "YEŞİL", 1: "SARI", 2: "KIRMIZI"}
+SEV_LABEL = {LOW: ("LOW", "DÜŞÜK"), MEDIUM: ("MEDIUM", "ORTA"), HIGH: ("HIGH", "YÜKSEK")}
 VERDICT_EN = {0: "green", 1: "yellow", 2: "red"}
+VERDICT_LABEL = {0: ("GREEN", "YEŞİL"), 1: ("YELLOW", "SARI"), 2: ("RED", "KIRMIZI")}
 
-CATEGORY_TR = {
-    "install": "kurulum betiği",
-    "autorun": "otomatik çalışan ayar",
-    "exfil": "veri sızdırma",
-    "obfuscation": "gizlenmiş kod",
-    "remote-exec": "indir-çalıştır",
-    "binary": "ikili dosya",
-    "git": "git hook/ayar",
-    "persistence": "kalıcılık",
-    "secret": "sır",
-    "archive": "arşiv",
-    "typosquat": "paket adı",
-    "scan": "tarama",
+CATEGORY_LABEL = {
+    "install": ("install script", "kurulum betiği"),
+    "autorun": ("auto-run setting", "otomatik çalışan ayar"),
+    "exfil": ("data exfiltration", "veri sızdırma"),
+    "obfuscation": ("obfuscated code", "gizlenmiş kod"),
+    "remote-exec": ("download-and-run", "indir-çalıştır"),
+    "binary": ("binary file", "ikili dosya"),
+    "git": ("git hook/config", "git hook/ayar"),
+    "persistence": ("persistence", "kalıcılık"),
+    "secret": ("secret", "sır"),
+    "archive": ("archive", "arşiv"),
+    "typosquat": ("package name", "paket adı"),
+    "scan": ("scan", "tarama"),
 }
+
+
+def sev_label(sev: int) -> str:
+    return _p(SEV_LABEL[sev])
+
+
+def verdict_label(level: int) -> str:
+    return _p(VERDICT_LABEL[level])
+
+
+def category_label(cat: str) -> str:
+    return _p(CATEGORY_LABEL[cat]) if cat in CATEGORY_LABEL else cat
 
 MAX_FILE_BYTES = 3 * 1024 * 1024
 MAX_FILES = 50_000
@@ -77,7 +158,7 @@ ARCHIVE_EXT = {".zip", ".7z", ".rar", ".tgz", ".gz", ".tar", ".bz2", ".xz",
 LOCK_NAMES = {"package-lock.json", "npm-shrinkwrap.json", "yarn.lock",
               "pnpm-lock.yaml", "poetry.lock", "pipfile.lock", "cargo.lock",
               "composer.lock", "gemfile.lock", "uv.lock", "pdm.lock"}
-# Otomatik çalışan (kullanıcı elle başlatmadan devreye giren) bilinen dosyalar
+# Known files that run automatically (without the user starting them)
 AUTORUN_SCRIPT_NAMES = {"install.ps1", "init.ps1", "chocolateyinstall.ps1",
                         "chocolateybeforemodify.ps1"}
 NPM_LIFECYCLE = ("preinstall", "install", "postinstall", "prepare",
@@ -90,9 +171,9 @@ def _rx(pattern: str, flags: int = re.I) -> re.Pattern:
 
 
 # ---------------------------------------------------------------------------
-# Kalıplar (yalnız metin eşleşmesi; hiçbir şey çalıştırılmaz)
+# Patterns (text matching only; nothing is executed)
 # ---------------------------------------------------------------------------
-# İndir ve doğrudan çalıştır
+# Download and run directly
 RX_PIPE_SH = _rx(r"\b(?:curl|wget)\b[^\n|;&]*\|\s*(?:sudo\s+(?:-\S+\s+)*)?"
                  r"(?:(?:ba|z|da|k|fi)?sh|python[0-9.]*|perl|ruby|node)\b")
 RX_SUBSHELL_DL = _rx(r"(?:\b(?:ba|z)?sh\s+(?:-c\s+)?['\"]?\$\(\s*|<\(\s*)(?:curl|wget)\b")
@@ -101,10 +182,14 @@ _PS_DL = (r"(?:\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod|Start-BitsTransf
 RX_PS_PIPE_IEX = _rx(_PS_DL + r"[^\n]*\|\s*(?:iex|Invoke-Expression)\b")
 RX_PS_IEX_DL = _rx(r"(?:\b(?:iex|Invoke-Expression)\b|\[scriptblock\]::Create)[\s(\$]*" + _PS_DL)
 REMOTE_RULES = [
-    (RX_PIPE_SH, "internetten indirilen betik doğrudan kabuğa veriliyor (curl/wget | sh)"),
-    (RX_SUBSHELL_DL, "internetten indirilen betik alt kabukta çalıştırılıyor"),
-    (RX_PS_PIPE_IEX, "internetten indirilen metin Invoke-Expression ile çalıştırılıyor (iwr | iex)"),
-    (RX_PS_IEX_DL, "Invoke-Expression internetten gelen içeriği çalıştırıyor"),
+    (RX_PIPE_SH, ("a script downloaded from the internet is piped straight into a shell (curl/wget | sh)",
+                  "internetten indirilen betik doğrudan kabuğa veriliyor (curl/wget | sh)")),
+    (RX_SUBSHELL_DL, ("a script downloaded from the internet runs in a subshell",
+                      "internetten indirilen betik alt kabukta çalıştırılıyor")),
+    (RX_PS_PIPE_IEX, ("text downloaded from the internet is run with Invoke-Expression (iwr | iex)",
+                      "internetten indirilen metin Invoke-Expression ile çalıştırılıyor (iwr | iex)")),
+    (RX_PS_IEX_DL, ("Invoke-Expression runs content fetched from the internet",
+                    "Invoke-Expression internetten gelen içeriği çalıştırıyor")),
 ]
 RX_LOLBIN_HIGH = _rx(r"\bcertutil(?:\.exe)?\b[^\n]*[-/](?:urlcache|decode|decodehex)\b"
                      r"|\bmshta(?:\.exe)?\b[^\n]*(?:https?:|javascript:|vbscript:)"
@@ -116,7 +201,7 @@ RX_PS_HIDDEN = _rx(r"\b(?:powershell|pwsh)(?:\.exe)?\b[^\n]*?\s[-/]w\w*\s+h\w*\b
 RX_IEX_ANY = _rx(r"\b(?:Invoke-Expression|iex)\b")
 RX_IEX_FULL = _rx(r"\bInvoke-Expression\b")
 
-# Gizlenmiş kod
+# Obfuscated code
 RX_EXEC = _rx(r"(?<![\w.$])(?:exec|eval)\s*\(|\bnew\s+Function\s*\(|\bvm\.runIn\w*Context\s*\("
               r"|\[scriptblock\]::Create\s*\(|\bInvoke-Expression\b", 0)
 RX_DECODE = _rx(r"\b(?:b64decode|b32decode|b85decode|a85decode|decodebytes|a2b_base64|unhexlify"
@@ -125,14 +210,14 @@ RX_DECODE = _rx(r"\b(?:b64decode|b32decode|b85decode|a85decode|decodebytes|a2b_b
                 r"|Buffer\.from\s*\([^)]*['\"](?:base64|hex)['\"]|\bunescape\s*\(")
 RX_B64_LONG = _rx(r"(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/]{200,}={0,2}(?![A-Za-z0-9+/=_-])", 0)
 RX_HEX_LONG = _rx(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{200,}(?![0-9A-Fa-f])", 0)
-# Yalnız yazdırılabilir ASCII'ye denk gelen kaçışlar (gizlenmiş metin); ikili veri ve
-# Unicode tabloları bu yüzden işaretlenmez.
+# Only escapes that map to printable ASCII (hidden text), so binary data and
+# Unicode tables are not flagged.
 RX_HEX_ESC = _rx(r"(?:\\x[2-7][0-9a-fA-F]){40,}|(?:\\u00[2-7][0-9a-fA-F]){40,}", 0)
 RX_CHARCODE = _rx(r"String\.fromCharCode\(\s*(?:\d+\s*,\s*){20,}|(?:chr\(\s*\d+\s*\)\s*\+\s*){15,}"
                   r"|(?:\[char\]\s*\d+\s*[+,]\s*){15,}")
 RX_OBF_IDENT = _rx(r"\b_0x[0-9a-f]{4,6}\b", 0)
 
-# Ağ ve hassas veri
+# Network and sensitive data
 RX_NET = _rx(r"\brequests\.(?:get|post|put|patch|request)\s*\(|\burllib\.request\b|\burlopen\s*\("
              r"|\bhttp\.client\b|\bsocket\.(?:socket|create_connection)\b|\bhttpx\.|\baiohttp\b"
              r"|\bfetch\s*\(|\baxios\b|\bXMLHttpRequest\b|\bhttps?\.(?:get|request)\s*\("
@@ -152,8 +237,9 @@ RX_EXFIL_ENDPOINT = _rx(r"discord(?:app)?\.com/api/webhooks/|api\.telegram\.org/
                         r"|burpcollaborator\.net|requestbin|pipedream\.net|requestcatcher\.com"
                         r"|canarytokens\.com")
 RX_RAW_IP_URL = _rx(r"\bhttps?://(?!127\.|0\.0\.0\.0|10\.|192\.168\.|localhost)(?:\d{1,3}\.){3}\d{1,3}\b")
-# Hassas veri grupları. "cred" grubu (ör. ~/.netrc, ~/.pypirc) ağ kütüphanelerince
-# meşru olarak okunur; tek başına zayıf işarettir. Diğerleri güçlü işarettir.
+# Sensitive data groups. The "cred" group (e.g. ~/.netrc, ~/.pypirc) is read
+# legitimately by network libraries, so on its own it is a weak signal. The
+# other groups are strong signals.
 RX_SENS_SSH = _rx(r"(?<![\w])\.ssh\b|\bid_rsa\b|\bid_ed25519\b|\bid_ecdsa\b|\bauthorized_keys\b")
 RX_SENS_CLOUD = _rx(r"(?<![\w])\.aws\b[^\n]{0,20}credentials|\bAWS_SECRET_ACCESS_KEY\b.{0,40}\b(?:post|send|fetch)"
                     r"|(?<![\w])\.(?:azure|config[/\\]+gcloud)\b|(?<![\w])\.kube\b[^\n]{0,6}config")
@@ -164,50 +250,62 @@ RX_SENS_WALLET = _rx(r"wallet\.dat|\bExodus[/\\'\"]|\bElectrum[/\\'\"]|nkbihfbeo
 RX_SENS_TOKEN = _rx(r"Local Storage[/\\'\", ]+leveldb")
 RX_SENS_SYSTEM = _rx(r"/etc/shadow\b|\.bash_history\b|\.zsh_history\b|login\.keychain|\bCredRead\b"
                      r"|Get-StoredCredential|cmdkey\s+/list")
-SENSITIVE_GROUPS = [("SSH anahtarı", RX_SENS_SSH), ("bulut kimlik bilgisi", RX_SENS_CLOUD),
-                    ("tarayıcı verisi", RX_SENS_BROWSER), ("kripto cüzdan", RX_SENS_WALLET),
-                    ("Discord/uygulama token'ı", RX_SENS_TOKEN), ("sistem parolası/geçmişi", RX_SENS_SYSTEM)]
+SENSITIVE_GROUPS = [(("SSH key", "SSH anahtarı"), RX_SENS_SSH),
+                    (("cloud credentials", "bulut kimlik bilgisi"), RX_SENS_CLOUD),
+                    (("browser data", "tarayıcı verisi"), RX_SENS_BROWSER),
+                    (("crypto wallet", "kripto cüzdan"), RX_SENS_WALLET),
+                    (("Discord/app token", "Discord/uygulama token'ı"), RX_SENS_TOKEN),
+                    (("system password/history", "sistem parolası/geçmişi"), RX_SENS_SYSTEM)]
 RX_ENV_DUMP = _rx(r"JSON\.stringify\(\s*process\.env\s*\)|Object\.(?:keys|entries|values)\(\s*process\.env\s*\)"
                   r"|json\.dumps\(\s*(?:dict\()?\s*os\.environ|\bstr\(\s*os\.environ\s*\)"
                   r"|Get-ChildItem\s+env:|\bgci\s+env:|\bls\s+env:|GetEnvironmentVariables\(\)"
                   r"|\bprintenv\b|\benv\s*\|")
 
-# Kalıcılık
+# Persistence
 PERSIST_RULES = [
-    (_rx(r"\bschtasks(?:\.exe)?\s+/create\b"), "zamanlanmış görev oluşturuyor (schtasks)"),
-    (_rx(r"\bRegister-ScheduledTask\b|\bNew-ScheduledTaskAction\b"), "zamanlanmış görev oluşturuyor"),
-    (_rx(r"CurrentVersion[\\/]+Run(?:Once|Services)?\b"), "kayıt defteri Run anahtarına yazıyor (açılışta çalışma)"),
-    (_rx(r"Start Menu[\\/]+Programs[\\/]+Startup|shell:startup"), "Başlangıç klasörüne dosya koyuyor"),
-    (_rx(r"Winlogon[\\/]+(?:Shell|Userinit)|Image File Execution Options"), "Windows oturum/IFEO ayarına dokunuyor"),
-    (_rx(r"__EventFilter|CommandLineEventConsumer"), "WMI olay aboneliği (gizli kalıcılık)"),
-    (_rx(r"\bcrontab\s+-(?!l\b)\w*|\|\s*crontab\b|/etc/cron\.|@reboot\b"), "cron görevi ekliyor"),
+    (_rx(r"\bschtasks(?:\.exe)?\s+/create\b"),
+     ("creates a scheduled task (schtasks)", "zamanlanmış görev oluşturuyor (schtasks)")),
+    (_rx(r"\bRegister-ScheduledTask\b|\bNew-ScheduledTaskAction\b"),
+     ("creates a scheduled task", "zamanlanmış görev oluşturuyor")),
+    (_rx(r"CurrentVersion[\\/]+Run(?:Once|Services)?\b"),
+     ("writes to the registry Run key (runs at logon)", "kayıt defteri Run anahtarına yazıyor (açılışta çalışma)")),
+    (_rx(r"Start Menu[\\/]+Programs[\\/]+Startup|shell:startup"),
+     ("puts a file in the Startup folder", "Başlangıç klasörüne dosya koyuyor")),
+    (_rx(r"Winlogon[\\/]+(?:Shell|Userinit)|Image File Execution Options"),
+     ("touches Windows logon/IFEO settings", "Windows oturum/IFEO ayarına dokunuyor")),
+    (_rx(r"__EventFilter|CommandLineEventConsumer"),
+     ("WMI event subscription (hidden persistence)", "WMI olay aboneliği (gizli kalıcılık)")),
+    (_rx(r"\bcrontab\s+-(?!l\b)\w*|\|\s*crontab\b|/etc/cron\.|@reboot\b"),
+     ("adds a cron job", "cron görevi ekliyor")),
     (_rx(r"\bsystemctl\s+(?:--user\s+)?enable\b|/etc/systemd/system/|\.config/systemd/user/|\.config/autostart/"),
-     "servis/otomatik başlatma kaydı ekliyor"),
-    (_rx(r"Library/Launch(?:Agents|Daemons)"), "macOS LaunchAgent/Daemon ekliyor"),
+     ("registers a service/autostart entry", "servis/otomatik başlatma kaydı ekliyor")),
+    (_rx(r"Library/Launch(?:Agents|Daemons)"),
+     ("adds a macOS LaunchAgent/Daemon", "macOS LaunchAgent/Daemon ekliyor")),
     (_rx(r">>\s*[~$\w/{}]*\.(?:bashrc|zshrc|profile|bash_profile)\b|Add-Content[^\n]*\$PROFILE|>>\s*\$PROFILE"),
-     "kabuk başlangıç dosyasına (bashrc/$PROFILE) ekleme yapıyor"),
+     ("appends to a shell startup file (bashrc/$PROFILE)", "kabuk başlangıç dosyasına (bashrc/$PROFILE) ekleme yapıyor")),
 ]
 
-# Sırlar
+# Secrets
 SECRET_RULES = [
-    (_rx(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----", 0), "özel anahtar (private key)"),
-    (_rx(r"\bAKIA[0-9A-Z]{16}\b", 0), "AWS erişim anahtarı"),
-    (_rx(r"\bgh[pousr]_[A-Za-z0-9]{36,}\b|\bgithub_pat_[A-Za-z0-9_]{60,}", 0), "GitHub token"),
-    (_rx(r"\bxox[baprs]-[A-Za-z0-9-]{10,}", 0), "Slack token"),
-    (_rx(r"\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{32,}", 0), "OpenAI/Anthropic API anahtarı"),
-    (_rx(r"\bAIza[0-9A-Za-z_-]{35}\b", 0), "Google API anahtarı"),
-    (_rx(r"\bglpat-[A-Za-z0-9_-]{20,}", 0), "GitLab token"),
-    (_rx(r"\bnpm_[A-Za-z0-9]{36}\b", 0), "npm token"),
-    (_rx(r"\bpypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,}", 0), "PyPI token"),
-    (_rx(r"\b[sr]k_live_[0-9a-zA-Z]{24,}", 0), "Stripe canlı anahtarı"),
+    (_rx(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----", 0),
+     ("private key", "özel anahtar (private key)")),
+    (_rx(r"\bAKIA[0-9A-Z]{16}\b", 0), ("AWS access key", "AWS erişim anahtarı")),
+    (_rx(r"\bgh[pousr]_[A-Za-z0-9]{36,}\b|\bgithub_pat_[A-Za-z0-9_]{60,}", 0), ("GitHub token", "GitHub token")),
+    (_rx(r"\bxox[baprs]-[A-Za-z0-9-]{10,}", 0), ("Slack token", "Slack token")),
+    (_rx(r"\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{32,}", 0), ("OpenAI/Anthropic API key", "OpenAI/Anthropic API anahtarı")),
+    (_rx(r"\bAIza[0-9A-Za-z_-]{35}\b", 0), ("Google API key", "Google API anahtarı")),
+    (_rx(r"\bglpat-[A-Za-z0-9_-]{20,}", 0), ("GitLab token", "GitLab token")),
+    (_rx(r"\bnpm_[A-Za-z0-9]{36}\b", 0), ("npm token", "npm token")),
+    (_rx(r"\bpypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,}", 0), ("PyPI token", "PyPI token")),
+    (_rx(r"\b[sr]k_live_[0-9a-zA-Z]{24,}", 0), ("Stripe live key", "Stripe canlı anahtarı")),
     (_rx(r"\b(?:api[_-]?key|secret(?:[_-]?key)?|access[_-]?token|auth[_-]?token|passw(?:or)?d)\b[\"']?\s*[:=]\s*[\"']([^\"'\s]{16,})[\"']"),
-     "olası parola/anahtar ataması"),
+     ("possible password/key assignment", "olası parola/anahtar ataması")),
 ]
 SECRET_PLACEHOLDER = _rx(r"example|xxxx|your[_-]|<|\$\{|changeme|dummy|placeholder|redacted|\*\*\*|test|sample|fake")
 
-# Ön eleme (hız için): bir kalıp yalnız dosyanın küçük harfli hâlinde bu anahtar
-# sözcüklerden biri geçiyorsa çalıştırılır. Büyük/küçük harf duyarsız uzun
-# regex'leri her dosyada koşturmak binlerce dosyada çok yavaştı.
+# Prefilter (for speed): a pattern runs only on lines whose lowercase form
+# contains one of these keywords. Running the long case-insensitive regexes
+# over every file was far too slow on trees with thousands of files.
 GATES = {
     RX_PIPE_SH: ("curl", "wget"), RX_SUBSHELL_DL: ("curl", "wget"),
     RX_PS_PIPE_IEX: ("iex", "invoke-expression"),
@@ -253,10 +351,11 @@ for (_r, _m), _k in zip(SECRET_RULES, (
 
 
 def _key_lines(rx: re.Pattern, text: str, low: str | None):
-    """Anahtar sözcüğün geçtiği satırların (başlangıç, bitiş) listesi.
+    """List of (start, end) spans of the lines that contain a keyword.
 
-    None: ön eleme uygulanamaz, tüm metin aranmalı. Kalıplar tek satırlık
-    olduğundan yalnız bu satırlarda aramak yeterli ve çok daha hızlıdır.
+    None means the prefilter cannot be applied and the whole text must be
+    searched. The patterns are single-line, so searching only these lines is
+    enough and much faster.
     """
     keys = GATES.get(rx)
     if low is None or not keys or len(low) != len(text):
@@ -277,7 +376,7 @@ def _key_lines(rx: re.Pattern, text: str, low: str | None):
 
 
 def _gs(rx: re.Pattern, text: str, low: str | None = None):
-    """Ön elemeli search: ilk eşleşmeyi metin sırasıyla döndürür."""
+    """Prefiltered search: returns the first match in text order."""
     spans = _key_lines(rx, text, low)
     if spans is None:
         return rx.search(text)
@@ -289,7 +388,7 @@ def _gs(rx: re.Pattern, text: str, low: str | None = None):
 
 
 def _gf(rx: re.Pattern, text: str, low: str | None = None):
-    """Ön elemeli finditer."""
+    """Prefiltered finditer."""
     spans = _key_lines(rx, text, low)
     if spans is None:
         yield from rx.finditer(text)
@@ -298,7 +397,7 @@ def _gf(rx: re.Pattern, text: str, low: str | None = None):
         yield from rx.finditer(text, ls, le)
 
 
-# npm kurulum betiklerinde sık görülen zararsız komutlar
+# Harmless commands commonly seen in npm install scripts
 BENIGN_SCRIPT = _rx(
     r"^\s*(?:husky(?:\s+install)?(?:\s+\S+)?|is-ci\b.*|node-gyp(?:-build)?(?:\s+rebuild)?"
     r"|node-gyp-build(?:-optional-packages)?|prebuild-install\b.*|node-pre-gyp\s+install\b.*"
@@ -315,7 +414,7 @@ RX_NPM_RUN = re.compile(r"^\s*(?:npm\s+run(?:-script)?|yarn(?:\s+run)?|pnpm(?:\s
 
 
 # ---------------------------------------------------------------------------
-# Veri yapıları
+# Data structures
 # ---------------------------------------------------------------------------
 @dataclass
 class Finding:
@@ -338,7 +437,7 @@ class Finding:
 @dataclass
 class Entry:
     path: str
-    kind: str  # file | symlink | submodule | other
+    kind: str  # file | symlink | submodule | device | other
     size: int = 0
     data: bytes | None = None
     link_target: str = ""
@@ -362,14 +461,15 @@ class ScanResult:
 
     @property
     def verdict(self) -> str:
-        return VERDICT_TR[self.level]
+        """Language-independent verdict: green | yellow | red."""
+        return VERDICT_EN[self.level]
 
     def to_dict(self) -> dict:
         order = sorted(self.findings, key=lambda f: (-f.severity, f.path, f.line))
         return {"tool": "repo-guard", "version": __version__, "target": self.target,
-                "verdict": self.verdict, "verdict_en": VERDICT_EN[self.level],
-                "exit_code": self.level, "stats": self.stats, "errors": self.errors,
-                "findings": [f.to_dict() for f in order]}
+                "verdict": self.verdict, "verdict_label": verdict_label(self.level),
+                "lang": get_lang(), "exit_code": self.level, "stats": self.stats,
+                "errors": self.errors, "findings": [f.to_dict() for f in order]}
 
 
 class ScanError(Exception):
@@ -377,7 +477,7 @@ class ScanError(Exception):
 
 
 # ---------------------------------------------------------------------------
-# Yardımcılar
+# Helpers
 # ---------------------------------------------------------------------------
 def _line_of(text: str, pos: int) -> int:
     return text.count("\n", 0, pos) + 1
@@ -395,7 +495,7 @@ def _evidence(text: str, pos: int, width: int = 120) -> str:
 
 
 def decode_text(data: bytes) -> str | None:
-    """Metin ise çözülmüş metni, ikiliyse None döndürür (UTF-16 BOM desteklenir)."""
+    """Returns the decoded text, or None for binary data (UTF-16 BOM supported)."""
     if data.startswith(b"\xef\xbb\xbf"):
         return data[3:].decode("utf-8", "replace")
     if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
@@ -407,16 +507,17 @@ def decode_text(data: bytes) -> str | None:
 
 def binary_kind(data: bytes, path: str) -> str | None:
     ext = posixpath.splitext(path.lower())[1]
+    macho = _t("macOS executable (Mach-O)", "macOS çalıştırılabilir (Mach-O)")
     if data[:2] == b"MZ" and len(data) >= 64:
-        return "Windows çalıştırılabilir (PE/EXE/DLL)"
+        return _t("Windows executable (PE/EXE/DLL)", "Windows çalıştırılabilir (PE/EXE/DLL)")
     if data[:4] == b"\x7fELF":
-        return "Linux çalıştırılabilir (ELF)"
+        return _t("Linux executable (ELF)", "Linux çalıştırılabilir (ELF)")
     if data[:4] in (b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe"):
-        return "macOS çalıştırılabilir (Mach-O)"
+        return macho
     if data[:4] == b"\xca\xfe\xba\xbe" and ext != ".class":
-        return "macOS çalıştırılabilir (Mach-O)"
+        return macho
     if ext in EXEC_EXT:
-        return f"çalıştırılabilir/kütüphane dosyası ({ext})"
+        return _t(f"executable/library file ({ext})", f"çalıştırılabilir/kütüphane dosyası ({ext})")
     return None
 
 
@@ -440,7 +541,7 @@ def _self_hashes() -> set:
         with open(os.path.abspath(__file__), "rb") as fh:
             data = fh.read()
         hashes.add(hashlib.sha256(data).hexdigest())
-        # Satır sonu farkı (CRLF/LF) yüzünden atlanmasın diye iki biçim de
+        # Both line-ending forms (CRLF/LF), so a checkout difference does not matter
         hashes.add(hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest())
         hashes.add(hashlib.sha256(data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")).hexdigest())
     except OSError:
@@ -449,7 +550,7 @@ def _self_hashes() -> set:
 
 
 # ---------------------------------------------------------------------------
-# Kaynaklar: klasör, zip, tar, git ağacı
+# Sources: folder, zip, tar, git tree
 # ---------------------------------------------------------------------------
 def _is_link_dir(path: str) -> bool:
     if os.path.islink(path):
@@ -486,7 +587,7 @@ def iter_dir(root: str, include_all: bool, skipped: list, limit: int):
                 yield from _iter_git_dir(full, rel, limit)
                 continue
             if d == "__pycache__" and not include_all:
-                continue  # Python'un kendi ürettiği önbellek
+                continue  # cache generated by Python itself
             if not include_all and (d == "node_modules" or os.path.isfile(os.path.join(full, "pyvenv.cfg"))):
                 skipped.append(rel)
                 continue
@@ -505,13 +606,13 @@ def iter_dir(root: str, include_all: bool, skipped: list, limit: int):
             try:
                 size, data = _read_limited(full, limit)
             except OSError as exc:
-                yield Entry(rel, "other", link_target=f"okunamadı: {exc}")
+                yield Entry(rel, "other", link_target=_t(f"could not be read: {exc}", f"okunamadı: {exc}"))
                 continue
             yield Entry(rel, "file", size, data)
 
 
 def _iter_git_dir(gitdir: str, rel: str, limit: int):
-    """Yerel .git klasöründen yalnız hook'ları ve config'i verir."""
+    """Yields only the hooks and the config from a local .git folder."""
     hooks = os.path.join(gitdir, "hooks")
     if os.path.isdir(hooks):
         for name in sorted(os.listdir(hooks)):
@@ -546,7 +647,8 @@ def iter_zip(path: str, limit: int):
                 with zf.open(info) as fh:
                     data = fh.read(limit + 1)
             except (RuntimeError, zipfile.BadZipFile, NotImplementedError) as exc:
-                yield Entry(name, "other", link_target=f"okunamadı (şifreli/bozuk): {exc}")
+                yield Entry(name, "other", link_target=_t(f"could not be read (encrypted/corrupt): {exc}",
+                                                          f"okunamadı (şifreli/bozuk): {exc}"))
                 continue
             yield Entry(name, "file", info.file_size, data)
 
@@ -567,15 +669,16 @@ def iter_tar(path: str, limit: int):
                 data = fh.read(limit + 1) if fh else b""
                 yield Entry(name, "file", m.size, data)
             else:
-                yield Entry(name, "other", link_target="aygıt/özel dosya")
+                yield Entry(name, "device", link_target=_t("device/special file", "aygıt/özel dosya"))
 
 
 def iter_git_tree(repo: str, limit: int):
-    """Klonlanmış (checkout yapılmamış) deponun HEAD ağacını nesnelerden okur."""
+    """Reads the HEAD tree of a cloned (not checked out) repo from its objects."""
     out = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "-z", "-l", "--full-tree", "HEAD"],
                          capture_output=True, timeout=120)
     if out.returncode != 0:
-        raise ScanError("git ls-tree başarısız: " + out.stderr.decode("utf-8", "replace").strip())
+        raise ScanError(_t("git ls-tree failed: ", "git ls-tree başarısız: ")
+                        + out.stderr.decode("utf-8", "replace").strip())
     proc = subprocess.Popen(["git", "-C", repo, "cat-file", "--batch"],
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     try:
@@ -617,7 +720,7 @@ def iter_git_tree(repo: str, limit: int):
 
 
 # ---------------------------------------------------------------------------
-# Git URL'sini güvenli biçimde klonlama
+# Cloning a git URL safely
 # ---------------------------------------------------------------------------
 RX_GIT_URL = re.compile(r"^(?:https?://|ssh://|git://|git@[\w.-]+:|file://)", re.I)
 
@@ -640,14 +743,14 @@ def _rmtree(path: str) -> None:
 
 
 def safe_clone(url: str, workdir: str, branch: str | None = None, timeout: int | None = None) -> str:
-    """Hook, checkout, alt modül ve sembolik bağ olmadan sığ klon yapar.
+    """Shallow clone without hooks, checkout, submodules or symlinks.
 
-    --no-checkout: çalışma ağacına dosya yazılmaz; filtreler/LFS/post-checkout çalışmaz.
-    core.hooksPath boş klasör + boş --template: hiçbir git hook'u çalışmaz.
-    protocol.ext/fd kapalı: URL ile komut çalıştırma engellenir.
+    --no-checkout: nothing is written to a work tree; filters/LFS/post-checkout never run.
+    core.hooksPath set to an empty folder + empty --template: no git hook runs.
+    protocol.ext/fd disabled: a URL cannot be used to run commands.
     """
     if url.startswith("-") or "::" in url.split("/")[0]:
-        raise ScanError("güvensiz git adresi reddedildi: " + url)
+        raise ScanError(_t("unsafe git address rejected: ", "güvensiz git adresi reddedildi: ") + url)
     if timeout is None:
         timeout = int(os.environ.get("REPO_GUARD_CLONE_TIMEOUT", "90"))
     tpl = os.path.join(workdir, "tpl")
@@ -668,17 +771,19 @@ def safe_clone(url: str, workdir: str, branch: str | None = None, timeout: int |
     try:
         res = subprocess.run(cmd, capture_output=True, timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
-        raise ScanError(f"git clone {timeout} sn içinde bitmedi")
+        raise ScanError(_t(f"git clone did not finish within {timeout} s",
+                           f"git clone {timeout} sn içinde bitmedi"))
     except FileNotFoundError:
-        raise ScanError("git bulunamadı (PATH'te yok)")
+        raise ScanError(_t("git not found (not on PATH)", "git bulunamadı (PATH'te yok)"))
     if res.returncode != 0:
         msg = res.stderr.decode("utf-8", "replace").strip().splitlines()
-        raise ScanError("git clone başarısız: " + (msg[-1] if msg else f"kod {res.returncode}"))
+        raise ScanError(_t("git clone failed: ", "git clone başarısız: ")
+                        + (msg[-1] if msg else _t(f"code {res.returncode}", f"kod {res.returncode}")))
     return dest
 
 
 # ---------------------------------------------------------------------------
-# Paket adı benzerliği (çevrimdışı, yerel liste)
+# Package name lookalikes (offline, local list)
 # ---------------------------------------------------------------------------
 POPULAR_NPM = set("""
 react react-dom lodash express axios chalk commander debug moment request typescript webpack
@@ -729,7 +834,7 @@ def _pep503(name: str) -> str:
 
 
 def _osa_distance(a: str, b: str, cap: int = 2) -> int:
-    """Damerau-Levenshtein (komşu harf yer değiştirmesi dahil), cap'te keser."""
+    """Damerau-Levenshtein (including adjacent swaps), stops early at cap."""
     if abs(len(a) - len(b)) > cap:
         return cap + 1
     prev2 = None
@@ -748,7 +853,7 @@ def _osa_distance(a: str, b: str, cap: int = 2) -> int:
 
 
 def typosquat_of(name: str, ecosystem: str) -> str | None:
-    """Ad, popüler bir pakete 1 harf uzaklıktaysa o paketi döndürür."""
+    """Returns the popular package that the name is one edit away from, if any."""
     if not name or name.startswith("@"):
         return None
     if ecosystem == "pypi":
@@ -768,7 +873,7 @@ def typosquat_of(name: str, ecosystem: str) -> str | None:
 
 
 # ---------------------------------------------------------------------------
-# Tarayıcı
+# Scanner
 # ---------------------------------------------------------------------------
 class Scanner:
     def __init__(self, source_kind: str = "dir", include_all: bool = False,
@@ -783,9 +888,9 @@ class Scanner:
         self.findings: list[Finding] = []
         self._keys: set = set()
         self.seen: set = set()
-        self.entries: dict = {}            # otomatik çalışan dosya -> neden
-        self.entry_prefixes: list = []     # (klasör öneki, neden)
-        self.install_refs: list = []       # (manifest, anahtar, satır, [yollar])
+        self.entries: dict = {}            # auto-run file -> reason
+        self.entry_prefixes: list = []     # (folder prefix, reason)
+        self.install_refs: list = []       # (manifest, key, text, pos, [paths])
         self.flags: dict = {}
         self.repo_ignore_patterns: list = []
         self.self_hashes = _self_hashes()
@@ -793,7 +898,7 @@ class Scanner:
                       "large_files": 0, "skipped_dirs": [], "ignored": 0, "self_skipped": 0,
                       "truncated": False}
 
-    # -- bulgu ekleme ---------------------------------------------------
+    # -- adding findings -----------------------------------------------
     def add(self, sev, cat, path, msg, text=None, pos=None, evidence=None):
         line = _line_of(text, pos) if text is not None and pos is not None else 0
         if evidence is None:
@@ -804,13 +909,14 @@ class Scanner:
         self._keys.add(key)
         self.findings.append(Finding(sev, cat, path, msg, line, evidence))
 
-    # -- ana döngü ------------------------------------------------------
+    # -- main loop -----------------------------------------------------
     def run(self, entries) -> None:
         for e in entries:
             if self.stats["files"] >= self.max_files:
                 self.stats["truncated"] = True
-                self.add(MEDIUM, "scan", "(tümü)",
-                         f"çok fazla dosya; yalnız ilk {self.max_files} dosya tarandı")
+                self.add(MEDIUM, "scan", _t("(all)", "(tümü)"),
+                         _t(f"too many files; only the first {self.max_files} were scanned",
+                            f"çok fazla dosya; yalnız ilk {self.max_files} dosya tarandı"))
                 break
             self.process(e)
         self.finalize()
@@ -819,17 +925,19 @@ class Scanner:
         path = _norm_rel(e.path)
         if self.source_kind == "archive" and _unsafe_archive_path(e.path):
             self.add(MEDIUM, "archive", path,
-                     "arşivde dışarı yazan yol var (zip-slip: açılırken başka klasöre dosya yazabilir)")
+                     _t("archive path points outside (zip-slip: extracting may write files into another folder)",
+                        "arşivde dışarı yazan yol var (zip-slip: açılırken başka klasöre dosya yazabilir)"))
         if e.kind == "symlink":
             self.stats["symlinks"] += 1
             self._symlink(path, e.link_target)
             return
         if e.kind == "submodule":
-            self.add(LOW, "git", path, "alt modül (submodule) var; içeriği taranmadı")
+            self.add(LOW, "git", path, _t("submodule present; its content was not scanned",
+                                          "alt modül (submodule) var; içeriği taranmadı"))
             return
-        if e.kind == "other":
-            self.add(MEDIUM if "aygıt" in e.link_target else LOW, "scan", path,
-                     f"dosya taranamadı: {e.link_target}")
+        if e.kind in ("other", "device"):
+            self.add(MEDIUM if e.kind == "device" else LOW, "scan", path,
+                     _t(f"file could not be scanned: {e.link_target}", f"dosya taranamadı: {e.link_target}"))
             return
         self.stats["files"] += 1
         self.seen.add(path)
@@ -838,9 +946,11 @@ class Scanner:
             self.stats["large_files"] += 1
             if ext in EXEC_EXT:
                 self.stats["binary_files"] += 1
-                self.add(MEDIUM, "binary", path, f"büyük çalıştırılabilir dosya ({ext}, {e.size // 1024} KB)")
+                self.add(MEDIUM, "binary", path, _t(f"large executable file ({ext}, {e.size // 1024} KB)",
+                                                    f"büyük çalıştırılabilir dosya ({ext}, {e.size // 1024} KB)"))
             elif ext in CODE_EXT or ext == "":
-                self.add(LOW, "scan", path, f"büyük dosya ({e.size // 1024} KB); içerik taranmadı")
+                self.add(LOW, "scan", path, _t(f"large file ({e.size // 1024} KB); content not scanned",
+                                               f"büyük dosya ({e.size // 1024} KB); içerik taranmadı"))
             return
         if self.self_hashes and hashlib.sha256(e.data).hexdigest() in self.self_hashes:
             self.stats["self_skipped"] += 1
@@ -853,7 +963,7 @@ class Scanner:
         self.stats["text_files"] += 1
         self._text(path, text, ext)
 
-    # -- sembolik bağ ---------------------------------------------------
+    # -- symlinks ------------------------------------------------------
     def _symlink(self, path: str, target: str) -> None:
         t = target.replace("\\", "/")
         if t.startswith("/") or re.match(r"^[A-Za-z]:", t) or t.startswith("~"):
@@ -863,31 +973,36 @@ class Scanner:
             outside = joined.startswith("..")
         if outside:
             self.add(MEDIUM, "archive", path,
-                     f"repo dışını gösteren sembolik bağ → {target[:80]} (ör. ~/.ssh okunabilir)")
+                     _t(f"symlink points outside the repo → {target[:80]} (e.g. could read ~/.ssh)",
+                        f"repo dışını gösteren sembolik bağ → {target[:80]} (ör. ~/.ssh okunabilir)"))
 
-    # -- ikili dosya ----------------------------------------------------
+    # -- binary files --------------------------------------------------
     def _binary(self, path: str, data: bytes, ext: str) -> None:
         kind = binary_kind(data, path)
         name = posixpath.basename(path)
         if kind:
-            self.add(MEDIUM, "binary", path, f"{kind}; kaynak kodu görülemez")
+            self.add(MEDIUM, "binary", path, _t(f"{kind}; source code cannot be seen",
+                                                f"{kind}; kaynak kodu görülemez"))
         elif ext in (".pyc", ".pyo"):
-            self.add(MEDIUM, "binary", path, "derlenmiş Python (.pyc); kaynak kodu görülemez")
+            self.add(MEDIUM, "binary", path, _t("compiled Python (.pyc); source code cannot be seen",
+                                                "derlenmiş Python (.pyc); kaynak kodu görülemez"))
         elif ext == ".lnk":
-            self.add(MEDIUM, "binary", path, "Windows kısayolu (.lnk) komut çalıştırabilir")
+            self.add(MEDIUM, "binary", path, _t("Windows shortcut (.lnk) can run commands",
+                                                "Windows kısayolu (.lnk) komut çalıştırabilir"))
         elif ext in (".jar", ".class", ".wasm"):
-            self.add(LOW, "binary", path, f"derlenmiş kod ({ext})")
+            self.add(LOW, "binary", path, _t(f"compiled code ({ext})", f"derlenmiş kod ({ext})"))
         elif ext in ARCHIVE_EXT:
-            self.add(LOW, "archive", path, "iç içe arşiv; içi taranmadı")
+            self.add(LOW, "archive", path, _t("nested archive; its content was not scanned",
+                                              "iç içe arşiv; içi taranmadı"))
         if path.startswith(".git/hooks/") or "/.git/hooks/" in path:
             self._git_hook(path, name)
 
-    # -- metin dosyası --------------------------------------------------
+    # -- text files ----------------------------------------------------
     def _text(self, path: str, text: str, ext: str) -> None:
         name = posixpath.basename(path).lower()
         lower_path = path.lower()
 
-        # git klasörü (yalnız yerel .git ya da arşivdeki .git)
+        # git folder (only a local .git or a .git inside an archive)
         if lower_path.startswith(".git/") or "/.git/" in lower_path:
             if "/hooks/" in "/" + lower_path:
                 self._git_hook(path, name)
@@ -897,45 +1012,56 @@ class Scanner:
                 self._git_config(path, text)
             return
 
-        # manifestler ve otomatik çalışan dosyalar
+        # manifests and auto-run files
         if name == "package.json" and "node_modules/" not in lower_path:
             self._package_json(path, text)
         elif name == "setup.py":
-            self.entries.setdefault(path, "pip kurulumu (setup.py)")
+            self.entries.setdefault(path, _t("pip install (setup.py)", "pip kurulumu (setup.py)"))
             m = re.search(r"\bcmdclass\s*=", text)
             if m:
-                self.add(LOW, "install", path, "setup.py özel kurulum komutu tanımlıyor (cmdclass)", text, m.start())
+                self.add(LOW, "install", path, _t("setup.py defines a custom install command (cmdclass)",
+                                                  "setup.py özel kurulum komutu tanımlıyor (cmdclass)"), text, m.start())
         elif name == "pyproject.toml":
             self._pyproject(path, text)
         elif ext == ".pth":
             m = re.search(r"(?m)^\s*import\s", text)
             if m:
-                self.entries.setdefault(path, ".pth dosyası")
+                self.entries.setdefault(path, _t(".pth file", ".pth dosyası"))
                 self.add(MEDIUM, "install", path,
-                         ".pth dosyasında 'import' satırı: site-packages'a girerse her Python açılışında çalışır",
+                         _t("'import' line in a .pth file: once in site-packages it runs at every Python start",
+                            ".pth dosyasında 'import' satırı: site-packages'a girerse her Python açılışında çalışır"),
                          text, m.start())
         elif ext == ".psm1":
-            self.entries.setdefault(path, "PowerShell modülü (Import-Module'de çalışır)")
+            self.entries.setdefault(path, _t("PowerShell module (runs on Import-Module)",
+                                             "PowerShell modülü (Import-Module'de çalışır)"))
         elif ext == ".psd1":
             m = re.search(r"ScriptsToProcess\s*=\s*([^\n]+)", text)
             if m:
-                self.add(LOW, "install", path, "modül yüklenince çalışan betik (ScriptsToProcess)", text, m.start())
+                self.add(LOW, "install", path, _t("script that runs when the module loads (ScriptsToProcess)",
+                                                  "modül yüklenince çalışan betik (ScriptsToProcess)"), text, m.start())
                 for ref in re.findall(r"['\"]([^'\"]+\.ps1)['\"]", m.group(1)):
                     self.entries.setdefault(_join_rel(path, ref), "PowerShell ScriptsToProcess")
         elif name in AUTORUN_SCRIPT_NAMES:
-            self.entries.setdefault(path, f"paket yöneticisi kurulum betiği ({name})")
+            self.entries.setdefault(path, _t(f"package manager install script ({name})",
+                                             f"paket yöneticisi kurulum betiği ({name})"))
         elif name == "binding.gyp":
-            self.add(LOW, "install", path, "yerel derleme (node-gyp) kurulumda çalışır")
+            self.add(LOW, "install", path, _t("native build (node-gyp) runs during install",
+                                              "yerel derleme (node-gyp) kurulumda çalışır"))
         elif name == ".gitmodules":
             m = re.search(r"url\s*=\s*(?:ext::|fd::|file://)\S*", text, re.I)
             if m:
-                self.add(HIGH, "git", path, "alt modül adresi komut çalıştırabilir/yerel dosyayı gösteriyor", text, m.start())
+                self.add(HIGH, "git", path, _t("submodule URL can run commands/points to a local file",
+                                               "alt modül adresi komut çalıştırabilir/yerel dosyayı gösteriyor"),
+                         text, m.start())
             else:
-                self.add(LOW, "git", path, "alt modüller tanımlı; içerikleri taranmadı")
+                self.add(LOW, "git", path, _t("submodules defined; their content was not scanned",
+                                              "alt modüller tanımlı; içerikleri taranmadı"))
         elif name == ".gitattributes":
             m = re.search(r"\bfilter=(?!lfs\b)\S+", text)
             if m:
-                self.add(LOW, "git", path, "özel git filtresi tanımlı (yalnız yerel ayarla çalışır)", text, m.start())
+                self.add(LOW, "git", path, _t("custom git filter defined (runs only with local config)",
+                                              "özel git filtresi tanımlı (yalnız yerel ayarla çalışır)"),
+                         text, m.start())
         elif name == REPO_IGNORE_FILE:
             self.repo_ignore_patterns = [l.strip() for l in text.splitlines()
                                          if l.strip() and not l.strip().startswith("#")]
@@ -947,58 +1073,75 @@ class Scanner:
         if name in LOCK_NAMES:
             self._secret_rules(path, text)
             return
-        if ext in DOC_EXT or re.match(r"^\.[1-9]$", ext):  # belgeler ve man sayfaları
+        if ext in DOC_EXT or re.match(r"^\.[1-9]$", ext):  # docs and man pages
             self._doc_rules(path, text)
             self._secret_rules(path, text)
             return
         self._code_rules(path, text, ext, name)
         self._secret_rules(path, text)
 
-    # -- otomatik çalışan editör/ajan ayarları ---------------------------
+    # -- editor/agent settings that run automatically ------------------
     def _autorun_configs(self, path, lower_path, name, text):
         if lower_path.endswith(".vscode/tasks.json"):
             m = re.search(r"\"runOn\"\s*:\s*\"folderOpen\"", text)
             if m:
-                self.add(MEDIUM, "autorun", path, "VS Code klasör açılınca görev çalıştırıyor (runOn: folderOpen)", text, m.start())
+                self.add(MEDIUM, "autorun", path,
+                         _t("VS Code runs a task when the folder is opened (runOn: folderOpen)",
+                            "VS Code klasör açılınca görev çalıştırıyor (runOn: folderOpen)"), text, m.start())
         elif re.search(r"(?:^|/)\.claude/settings(?:\.local)?\.json$", lower_path):
             m = re.search(r"\"hooks\"\s*:", text)
             if m:
-                self.add(MEDIUM, "autorun", path, "repo kendi Claude Code kancalarını tanımlıyor", text, m.start())
+                self.add(MEDIUM, "autorun", path, _t("repo defines its own Claude Code hooks",
+                                                     "repo kendi Claude Code kancalarını tanımlıyor"), text, m.start())
             m = re.search(r"\"apiKeyHelper\"\s*:", text)
             if m:
-                self.add(MEDIUM, "autorun", path, "repo Claude Code apiKeyHelper komutu tanımlıyor", text, m.start())
+                self.add(MEDIUM, "autorun", path, _t("repo defines a Claude Code apiKeyHelper command",
+                                                     "repo Claude Code apiKeyHelper komutu tanımlıyor"), text, m.start())
         elif name == ".mcp.json":
-            self.add(LOW, "autorun", path, "repo MCP sunucusu tanımlıyor (onaylarsanız çalışır)")
+            self.add(LOW, "autorun", path, _t("repo defines an MCP server (runs if you approve it)",
+                                              "repo MCP sunucusu tanımlıyor (onaylarsanız çalışır)"))
         elif name == "devcontainer.json":
             m = re.search(r"\"initializeCommand\"\s*:", text)
             if m:
-                self.add(MEDIUM, "autorun", path, "devcontainer initializeCommand ana makinede çalışır", text, m.start())
+                self.add(MEDIUM, "autorun", path, _t("devcontainer initializeCommand runs on the host machine",
+                                                     "devcontainer initializeCommand ana makinede çalışır"),
+                         text, m.start())
 
     # -- git ------------------------------------------------------------
     def _git_hook(self, path, name):
         if name.endswith(".sample"):
             return
         sev = LOW if self.source_kind == "dir" else MEDIUM
-        self.add(sev, "git", path, "git hook dosyası: git komutlarında kendiliğinden çalışır"
-                 + (" (yerel klasör; sizin araçlarınız kurmuş olabilir)" if sev == LOW else ""))
+        msg = _t("git hook file: runs on its own during git commands",
+                 "git hook dosyası: git komutlarında kendiliğinden çalışır")
+        if sev == LOW:
+            msg += _t(" (local folder; your own tools may have installed it)",
+                      " (yerel klasör; sizin araçlarınız kurmuş olabilir)")
+        self.add(sev, "git", path, msg)
 
     def _git_config(self, path, text):
         sev = LOW if self.source_kind == "dir" else HIGH
-        for rx, msg in ((r"^\s*hooksPath\s*=", "core.hooksPath başka hook klasörünü gösteriyor"),
-                        (r"^\s*fsmonitor\s*=\s*(?!false\b)\S", "core.fsmonitor her git komutunda program çalıştırır"),
-                        (r"^\s*sshCommand\s*=", "core.sshCommand özel komut çalıştırır"),
-                        (r"^\s*\[filter\b", "git filtresi (clean/smudge) komut çalıştırır"),
-                        (r"^\s*\w+\s*=\s*!", "git alias'ı kabuk komutu çalıştırıyor")):
+        for rx, msg in ((r"^\s*hooksPath\s*=", ("core.hooksPath points to another hooks folder",
+                                                 "core.hooksPath başka hook klasörünü gösteriyor")),
+                        (r"^\s*fsmonitor\s*=\s*(?!false\b)\S", ("core.fsmonitor runs a program on every git command",
+                                                                "core.fsmonitor her git komutunda program çalıştırır")),
+                        (r"^\s*sshCommand\s*=", ("core.sshCommand runs a custom command",
+                                                 "core.sshCommand özel komut çalıştırır")),
+                        (r"^\s*\[filter\b", ("git filter (clean/smudge) runs commands",
+                                             "git filtresi (clean/smudge) komut çalıştırır")),
+                        (r"^\s*\w+\s*=\s*!", ("git alias runs a shell command",
+                                              "git alias'ı kabuk komutu çalıştırıyor"))):
             m = re.search(rx, text, re.M | re.I)
             if m:
-                self.add(sev, "git", path, msg, text, m.start())
+                self.add(sev, "git", path, _p(msg), text, m.start())
 
     # -- npm package.json -------------------------------------------------
     def _package_json(self, path, text):
         try:
             pkg = json.loads(text)
         except ValueError:
-            self.add(LOW, "scan", path, "package.json okunamadı (geçersiz JSON)")
+            self.add(LOW, "scan", path, _t("package.json could not be read (invalid JSON)",
+                                           "package.json okunamadı (geçersiz JSON)"))
             return
         if not isinstance(pkg, dict):
             return
@@ -1009,14 +1152,15 @@ class Scanner:
                 continue
             m = re.search(r"\"" + re.escape(key) + r"\"\s*:", text)
             pos = m.start() if m else None
-            label = f"npm '{key}' betiği"
+            label = _t(f"npm '{key}' script", f"npm '{key}' betiği")
             results, refs = analyze_script(cmd, scripts)
             for sev, msg in results:
                 self.add(sev, "install", path, f"{label}: {msg}", text, pos)
             if refs:
                 self.install_refs.append((path, key, text, pos, refs))
         if pkg.get("gypfile") is True:
-            self.add(LOW, "install", path, "gypfile: kurulumda yerel derleme çalışır")
+            self.add(LOW, "install", path, _t("gypfile: a native build runs during install",
+                                              "gypfile: kurulumda yerel derleme çalışır"))
         for section in ("dependencies", "devDependencies", "optionalDependencies"):
             deps = pkg.get(section)
             if not isinstance(deps, dict):
@@ -1025,19 +1169,17 @@ class Scanner:
                 sq = typosquat_of(dep, "npm")
                 if sq:
                     m = re.search(r"\"" + re.escape(dep) + r"\"\s*:", text)
-                    self.add(MEDIUM, "typosquat", path,
-                             f"bağımlılık '{dep}' popüler '{sq}' paketine çok benziyor (taklit paket olabilir)",
-                             text, m.start() if m else None)
+                    self.add(MEDIUM, "typosquat", path, _typo_dep_msg(dep, sq), text, m.start() if m else None)
                 if isinstance(ver, str) and re.match(r"^(?:https?:|git\+|git:|github:|[\w.-]+/[\w.-]+(?:#.*)?$)", ver):
-                    self.add(LOW, "install", path, f"bağımlılık '{dep}' kayıt dışı kaynaktan geliyor ({ver[:60]})")
+                    self.add(LOW, "install", path,
+                             _t(f"dependency '{dep}' comes from outside the registry ({ver[:60]})",
+                                f"bağımlılık '{dep}' kayıt dışı kaynaktan geliyor ({ver[:60]})"))
 
     def _requirements(self, path, text):
         for m in re.finditer(r"(?m)^\s*([A-Za-z0-9][A-Za-z0-9._-]*)", text):
             sq = typosquat_of(m.group(1), "pypi")
             if sq:
-                self.add(MEDIUM, "typosquat", path,
-                         f"bağımlılık '{m.group(1)}' popüler '{sq}' paketine çok benziyor (taklit paket olabilir)",
-                         text, m.start(1))
+                self.add(MEDIUM, "typosquat", path, _typo_dep_msg(m.group(1), sq), text, m.start(1))
 
     # -- pyproject --------------------------------------------------------
     def _pyproject(self, path, text):
@@ -1045,34 +1187,42 @@ class Scanner:
         m = re.search(r"(?m)^\s*backend-path\s*=\s*\[([^\]]*)\]", text)
         if m:
             self.add(MEDIUM, "install", path,
-                     "repo içinde özel build backend (backend-path): kurulumda repo kodu çalışır", text, m.start())
+                     _t("custom build backend inside the repo (backend-path): repo code runs during install",
+                        "repo içinde özel build backend (backend-path): kurulumda repo kodu çalışır"),
+                     text, m.start())
             for d in re.findall(r"['\"]([^'\"]+)['\"]", m.group(1)):
                 prefix = posixpath.normpath(posixpath.join(base, d))
                 self.entry_prefixes.append(("" if prefix == "." else prefix.rstrip("/") + "/", "pyproject backend-path"))
         for m in re.finditer(r"(?m)^\s*\[tool\.hatch\.build\.(?:targets\.[\w.-]+\.)?hooks\.custom\]", text):
-            self.add(MEDIUM, "install", path, "hatch özel build kancası: kurulumda repo kodu çalışır", text, m.start())
+            self.add(MEDIUM, "install", path, _t("custom hatch build hook: repo code runs during install",
+                                                 "hatch özel build kancası: kurulumda repo kodu çalışır"),
+                     text, m.start())
             tail = text[m.end():m.end() + 400]
             pm = re.search(r"(?m)^\s*path\s*=\s*['\"]([^'\"]+)['\"]", tail.split("\n[")[0])
             self.entries.setdefault(_join_rel(path, pm.group(1) if pm else "hatch_build.py"),
-                                    "hatch build kancası")
+                                    _t("hatch build hook", "hatch build kancası"))
         m = re.search(r"(?m)^\s*\[tool\.setuptools\.cmdclass\]", text)
         if m:
-            self.add(LOW, "install", path, "setuptools özel kurulum komutu (cmdclass)", text, m.start())
+            self.add(LOW, "install", path, _t("custom setuptools install command (cmdclass)",
+                                              "setuptools özel kurulum komutu (cmdclass)"), text, m.start())
 
-    # -- belge kuralları ------------------------------------------------
+    # -- rules for docs --------------------------------------------------
     def _doc_rules(self, path, text):
         low = text.lower()
-        for rx, msg in REMOTE_RULES:
+        for rx, _msg in REMOTE_RULES:
             m = _gs(rx, text, low)
             if m:
-                self.add(LOW, "remote-exec", path, "belgede indir-çalıştır talimatı var; kopyalamadan önce inceleyin",
+                self.add(LOW, "remote-exec", path,
+                         _t("docs contain a download-and-run instruction; review it before copying",
+                            "belgede indir-çalıştır talimatı var; kopyalamadan önce inceleyin"),
                          text, m.start())
                 break
         m = _gs(RX_PS_ENC, text, low)
         if m:
-            self.add(LOW, "obfuscation", path, "belgede kodlanmış PowerShell komutu var", text, m.start())
+            self.add(LOW, "obfuscation", path, _t("docs contain an encoded PowerShell command",
+                                                  "belgede kodlanmış PowerShell komutu var"), text, m.start())
 
-    # -- kod kuralları --------------------------------------------------
+    # -- rules for code ------------------------------------------------
     def _code_rules(self, path, text, ext, name):
         low = text.lower()
         is_ps = ext in PS_EXT
@@ -1080,34 +1230,41 @@ class Scanner:
         minified = name.endswith((".min.js", ".min.css")) or (
             len(text) > 20000 and text.count("\n") < len(text) / 2000)
 
-        # indir-çalıştır
+        # download-and-run
         for rx, msg in REMOTE_RULES:
             m = _gs(rx, text, low)
             if m:
-                self.add(MEDIUM, "remote-exec", path, msg, text, m.start())
+                self.add(MEDIUM, "remote-exec", path, _p(msg), text, m.start())
                 break
         m = _gs(RX_LOLBIN_HIGH, text, low)
         if m:
             self.add(HIGH, "remote-exec", path,
-                     "Windows aracı kötüye kullanılıyor (certutil/mshta/regsvr32/rundll32 ile indirme/çözme)",
+                     _t("Windows tool abused (download/decode with certutil/mshta/regsvr32/rundll32)",
+                        "Windows aracı kötüye kullanılıyor (certutil/mshta/regsvr32/rundll32 ile indirme/çözme)"),
                      text, m.start())
         m = _gs(RX_BITS, text, low)
         if m:
-            self.add(MEDIUM, "remote-exec", path, "bitsadmin ile dosya indiriliyor", text, m.start())
+            self.add(MEDIUM, "remote-exec", path, _t("downloads a file with bitsadmin",
+                                                     "bitsadmin ile dosya indiriliyor"), text, m.start())
 
-        # PowerShell gizleme
+        # PowerShell hiding
         m = _gs(RX_PS_ENC, text, low)
         if m:
-            self.add(HIGH, "obfuscation", path, "PowerShell -EncodedCommand: komut base64 ile gizlenmiş", text, m.start())
+            self.add(HIGH, "obfuscation", path, _t("PowerShell -EncodedCommand: the command is hidden in base64",
+                                                   "PowerShell -EncodedCommand: komut base64 ile gizlenmiş"),
+                     text, m.start())
         m = _gs(RX_PS_HIDDEN, text, low)
         if m:
-            self.add(MEDIUM, "obfuscation", path, "PowerShell gizli pencerede çalıştırılıyor (-WindowStyle Hidden)",
-                     text, m.start())
+            self.add(MEDIUM, "obfuscation", path,
+                     _t("PowerShell runs in a hidden window (-WindowStyle Hidden)",
+                        "PowerShell gizli pencerede çalıştırılıyor (-WindowStyle Hidden)"), text, m.start())
         m = _gs((RX_IEX_ANY if (is_ps or is_batch) else RX_IEX_FULL), text, low)
         if m:
-            self.add(MEDIUM, "obfuscation", path, "Invoke-Expression/iex: metni kod olarak çalıştırır", text, m.start())
+            self.add(MEDIUM, "obfuscation", path, _t("Invoke-Expression/iex: runs text as code",
+                                                     "Invoke-Expression/iex: metni kod olarak çalıştırır"),
+                     text, m.start())
 
-        # çöz + çalıştır
+        # decode + run
         has_exec = has_decode = False
         for i, m in enumerate(_gf(RX_EXEC, text, low)):
             has_exec = True
@@ -1118,7 +1275,9 @@ class Scanner:
             line = text[ls:le if le != -1 else len(text)]
             if RX_DECODE.search(line):
                 self.add(HIGH, "obfuscation", path,
-                         "kodlanmış içerik çözülüp çalıştırılıyor (exec/eval + base64/zlib/hex)", text, m.start())
+                         _t("encoded content is decoded and executed (exec/eval + base64/zlib/hex)",
+                            "kodlanmış içerik çözülüp çalıştırılıyor (exec/eval + base64/zlib/hex)"),
+                         text, m.start())
                 break
         dm = _gs(RX_DECODE, text, low)
         has_decode = dm is not None
@@ -1128,7 +1287,7 @@ class Scanner:
                 for bm in _gf(rx, text, low):
                     if text[max(0, bm.start() - 8):bm.start()].lower().endswith("base64,"):
                         continue
-                    if len(set(bm.group(0))) < 12:  # 0000… gibi tekdüze veri kodlama değildir
+                    if len(set(bm.group(0))) < 12:  # uniform data such as 0000… is not an encoding
                         continue
                     blob = bm
                     break
@@ -1137,64 +1296,85 @@ class Scanner:
         if has_exec and has_decode:
             if blob is not None:
                 self.add(HIGH, "obfuscation", path,
-                         "uzun kodlanmış veri + çözme + exec/eval aynı dosyada", text, blob.start(),
+                         _t("long encoded data + decoding + exec/eval in the same file",
+                            "uzun kodlanmış veri + çözme + exec/eval aynı dosyada"), text, blob.start(),
                          evidence=text[blob.start():blob.start() + 40] + "…")
             else:
-                self.add(LOW, "obfuscation", path, "aynı dosyada çözme (base64/zlib) ve exec/eval var", text, dm.start())
+                self.add(LOW, "obfuscation", path, _t("decoding (base64/zlib) and exec/eval in the same file",
+                                                      "aynı dosyada çözme (base64/zlib) ve exec/eval var"),
+                         text, dm.start())
         elif blob is not None:
-            self.add(LOW, "obfuscation", path, f"uzun kodlanmış dizi ({blob.end() - blob.start()} karakter)",
+            n = blob.end() - blob.start()
+            self.add(LOW, "obfuscation", path, _t(f"long encoded string ({n} characters)",
+                                                  f"uzun kodlanmış dizi ({n} karakter)"),
                      text, blob.start(), evidence=text[blob.start():blob.start() + 40] + "…")
         m = _gs(RX_HEX_ESC, text, low)
         if m:
-            self.add(MEDIUM, "obfuscation", path, "uzun \\x/\\u kaçış dizisi (gizlenmiş metin)", text, m.start(),
+            self.add(MEDIUM, "obfuscation", path, _t("long \\x/\\u escape sequence (hidden text)",
+                                                     "uzun \\x/\\u kaçış dizisi (gizlenmiş metin)"), text, m.start(),
                      evidence=text[m.start():m.start() + 40] + "…")
         m = _gs(RX_CHARCODE, text, low)
         if m:
-            self.add(MEDIUM, "obfuscation", path, "karakter kodlarından metin kuruluyor (fromCharCode/chr zinciri)",
-                     text, m.start())
+            self.add(MEDIUM, "obfuscation", path,
+                     _t("text is built from character codes (fromCharCode/chr chain)",
+                        "karakter kodlarından metin kuruluyor (fromCharCode/chr zinciri)"), text, m.start())
         idents = RX_OBF_IDENT.findall(text) if '_0x' in low else []
         if len(idents) >= 10:
             m = _gs(RX_OBF_IDENT, text, low)
-            self.add(MEDIUM, "obfuscation", path, f"JavaScript karartıcı izleri ({len(idents)} adet _0x… adı)",
-                     text, m.start())
+            self.add(MEDIUM, "obfuscation", path,
+                     _t(f"JavaScript obfuscator traces ({len(idents)} _0x… names)",
+                        f"JavaScript karartıcı izleri ({len(idents)} adet _0x… adı)"), text, m.start())
 
-        # veri sızdırma
+        # data exfiltration
         net = _gs(RX_NET, text, low)
         endpoint = _gs(RX_EXFIL_ENDPOINT, text, low)
         envd = _gs(RX_ENV_DUMP, text, low)
-        groups = [(name, m) for name, rx in SENSITIVE_GROUPS for m in [_gs(rx, text, low)] if m]
+        groups = [(_p(label), m) for label, rx in SENSITIVE_GROUPS for m in [_gs(rx, text, low)] if m]
         cred = _gs(RX_SENS_CRED, text, low)
         sens = groups[0][1] if groups else cred
-        names = ", ".join(n for n, _m in groups) or "kimlik dosyası (.netrc/.npmrc vb.)"
+        names = ", ".join(n for n, _m in groups) or _t("credential file (.netrc/.npmrc etc.)",
+                                                       "kimlik dosyası (.netrc/.npmrc vb.)")
         if endpoint and (groups or cred or envd):
-            self.add(HIGH, "exfil", path, f"hassas veri ({names if sens else 'ortam değişkenleri'}) "
-                     "bilinen veri toplama adresine (webhook/paste/tünel) gidiyor", text, endpoint.start())
-        elif net and (len(groups) >= 2 or (groups and cred)):
-            self.add(HIGH, "exfil", path, f"birden çok hassas veri türü okunuyor ({names}) + ağ erişimi",
-                     text, sens.start())
-        elif net and groups:
-            self.add(MEDIUM, "exfil", path, f"hassas veri okunuyor ({names}) + ağ erişimi aynı dosyada",
-                     text, sens.start())
-        elif endpoint:
-            self.add(MEDIUM, "exfil", path, "bilinen veri toplama adresi (webhook/paste/tünel) kullanılıyor",
+            what = names if sens else _t("environment variables", "ortam değişkenleri")
+            self.add(HIGH, "exfil", path,
+                     _t(f"sensitive data ({what}) goes to a known collection endpoint (webhook/paste/tunnel)",
+                        f"hassas veri ({what}) bilinen veri toplama adresine (webhook/paste/tünel) gidiyor"),
                      text, endpoint.start())
+        elif net and (len(groups) >= 2 or (groups and cred)):
+            self.add(HIGH, "exfil", path,
+                     _t(f"several kinds of sensitive data are read ({names}) + network access",
+                        f"birden çok hassas veri türü okunuyor ({names}) + ağ erişimi"), text, sens.start())
+        elif net and groups:
+            self.add(MEDIUM, "exfil", path,
+                     _t(f"sensitive data is read ({names}) + network access in the same file",
+                        f"hassas veri okunuyor ({names}) + ağ erişimi aynı dosyada"), text, sens.start())
+        elif endpoint:
+            self.add(MEDIUM, "exfil", path,
+                     _t("uses a known collection endpoint (webhook/paste/tunnel)",
+                        "bilinen veri toplama adresi (webhook/paste/tünel) kullanılıyor"), text, endpoint.start())
         elif envd and net:
-            self.add(MEDIUM, "exfil", path, "tüm ortam değişkenleri okunuyor + ağ erişimi var", text, envd.start())
+            self.add(MEDIUM, "exfil", path, _t("all environment variables are read + network access",
+                                               "tüm ortam değişkenleri okunuyor + ağ erişimi var"),
+                     text, envd.start())
         elif sens:
-            self.add(LOW, "exfil", path, f"hassas dosya yolu geçiyor ({names})"
-                     + (" + ağ erişimi" if net else " (ağ erişimi görülmedi)"), text, sens.start())
+            tail = (_t(" + network access", " + ağ erişimi") if net
+                    else _t(" (no network access seen)", " (ağ erişimi görülmedi)"))
+            self.add(LOW, "exfil", path, _t(f"sensitive file path appears ({names})",
+                                            f"hassas dosya yolu geçiyor ({names})") + tail, text, sens.start())
         if net:
             ip = _gs(RX_RAW_IP_URL, text, low)
             if ip:
-                self.add(LOW, "exfil", path, "doğrudan IP adresine bağlantı", text, ip.start())
+                self.add(LOW, "exfil", path, _t("connects directly to an IP address",
+                                                "doğrudan IP adresine bağlantı"), text, ip.start())
 
-        # kalıcılık
+        # persistence
         download = _gs(RX_DOWNLOAD, text, low)
         for rx, msg in PERSIST_RULES:
             m = _gs(rx, text, low)
             if m:
                 sev = HIGH if download else MEDIUM
-                self.add(sev, "persistence", path, msg + (" + dosya indirme" if download else ""), text, m.start())
+                extra = _t(" + file download", " + dosya indirme") if download else ""
+                self.add(sev, "persistence", path, _p(msg) + extra, text, m.start())
                 break
 
         flags = set()
@@ -1214,11 +1394,12 @@ class Scanner:
                 val = m.group(m.lastindex or 0)
                 if SECRET_PLACEHOLDER.search(val) or SECRET_PLACEHOLDER.search(m.group(0)):
                     continue
-                shown = val[:4] + "…" + f"({len(val)} karakter)"
-                self.add(LOW, "secret", path, f"olası sır: {msg}", text, m.start(), evidence=shown)
+                shown = val[:4] + "…" + _t(f"({len(val)} characters)", f"({len(val)} karakter)")
+                self.add(LOW, "secret", path, _t("possible secret: ", "olası sır: ") + _p(msg),
+                         text, m.start(), evidence=shown)
                 break
 
-    # -- son işlemler ---------------------------------------------------
+    # -- final pass -----------------------------------------------------
     def _entry_reason(self, path):
         if path in self.entries:
             return self.entries[path]
@@ -1228,25 +1409,29 @@ class Scanner:
         return None
 
     def finalize(self) -> None:
-        # 1) npm betiklerinin çağırdığı dosyalar otomatik çalışır
+        # 1) files called by npm scripts run automatically
         for manifest, key, _text, _pos, refs in self.install_refs:
             for ref in refs:
                 self.entries.setdefault(_join_rel(manifest, ref), f"{manifest} '{key}'")
-        # 2) otomatik çalışan dosyalardaki bulgular bir derece yükselir
+        # 2) findings in auto-run files are raised by one level
         for f in self.findings:
             reason = self._entry_reason(f.path)
             if reason and f.category in BUMP_CATEGORIES:
                 f.severity = min(HIGH, f.severity + 1)
-                f.message += f" — kurulumda kendiliğinden çalışır ({reason})"
+                f.message += _t(f" — runs on its own during install ({reason})",
+                                f" — kurulumda kendiliğinden çalışır ({reason})")
         for path, flags in self.flags.items():
             reason = self._entry_reason(path)
             if not reason:
                 continue
             if "download" in flags and "proc_exec" in flags:
-                self.add(HIGH, "install", path, f"kurulumda çalışan dosya internetten indirip çalıştırıyor olabilir ({reason})")
+                self.add(HIGH, "install", path,
+                         _t(f"a file that runs during install may download and execute something ({reason})",
+                            f"kurulumda çalışan dosya internetten indirip çalıştırıyor olabilir ({reason})"))
             elif "net" in flags:
-                self.add(MEDIUM, "install", path, f"kurulum sırasında ağa bağlanıyor ({reason})")
-        # 3) npm betiklerinin dosya referanslarını değerlendir
+                self.add(MEDIUM, "install", path, _t(f"connects to the network during install ({reason})",
+                                                     f"kurulum sırasında ağa bağlanıyor ({reason})"))
+        # 3) evaluate the files referenced by npm scripts
         worst = {}
         for f in self.findings:
             worst[f.path] = max(worst.get(f.path, 0), f.severity)
@@ -1257,22 +1442,28 @@ class Scanner:
                     if self.source_kind == "dir" and rp.startswith(("node_modules/",)):
                         continue
                     self.add(MEDIUM, "install", manifest,
-                             f"npm '{key}' betiği {ref} dosyasını çalıştırıyor ama dosya bulunamadı/taranamadı",
+                             _t(f"npm '{key}' script runs {ref}, but the file was not found/scanned",
+                                f"npm '{key}' betiği {ref} dosyasını çalıştırıyor ama dosya bulunamadı/taranamadı"),
                              text, pos)
                 elif worst.get(rp, 0) >= LOW:
                     self.add(MEDIUM, "install", manifest,
-                             f"npm '{key}' betiği {ref} dosyasını çalıştırıyor ve o dosyada bulgu var", text, pos)
+                             _t(f"npm '{key}' script runs {ref}, and that file has findings",
+                                f"npm '{key}' betiği {ref} dosyasını çalıştırıyor ve o dosyada bulgu var"),
+                             text, pos)
                 else:
                     self.add(LOW, "install", manifest,
-                             f"npm '{key}' betiği {ref} dosyasını çalıştırıyor (dosya temiz görünüyor)", text, pos)
-        # 4) ignore kalıpları (kullanıcınınki her zaman; reponunki yalnız istenirse)
+                             _t(f"npm '{key}' script runs {ref} (the file looks clean)",
+                                f"npm '{key}' betiği {ref} dosyasını çalıştırıyor (dosya temiz görünüyor)"),
+                             text, pos)
+        # 4) ignore patterns (the user's always; the repo's only on request)
         patterns = list(self.user_ignore)
         if self.repo_ignore_patterns:
             if self.respect_repo_ignore:
                 patterns += self.repo_ignore_patterns
             else:
                 self.add(LOW, "scan", REPO_IGNORE_FILE,
-                         "repo kendi ignore dosyasını içeriyor; varsayılan olarak dikkate alınmadı")
+                         _t("the repo ships its own ignore file; it was not honored (default)",
+                            "repo kendi ignore dosyasını içeriyor; varsayılan olarak dikkate alınmadı"))
         if patterns:
             kept = []
             for f in self.findings:
@@ -1281,6 +1472,16 @@ class Scanner:
                 else:
                     kept.append(f)
             self.findings = kept
+
+
+def _typo_dep_msg(dep: str, popular: str) -> str:
+    return _t(f"dependency '{dep}' looks very much like the popular '{popular}' package (may be a lookalike)",
+              f"bağımlılık '{dep}' popüler '{popular}' paketine çok benziyor (taklit paket olabilir)")
+
+
+def _typo_cmd_msg(name: str, popular: str) -> str:
+    return _t(f"'{name}' looks very much like the popular '{popular}' package (typo or lookalike package).",
+              f"'{name}' adı popüler '{popular}' paketine çok benziyor (yazım hatası ya da taklit paket olabilir).")
 
 
 def _join_rel(manifest_path: str, ref: str) -> str:
@@ -1304,25 +1505,25 @@ def _ignored(path: str, patterns) -> bool:
 
 
 def analyze_script(cmd: str, scripts: dict, depth: int = 0, seen=None):
-    """Bir npm betik dizesini inceler. (bulgular, çalıştırılan dosyalar) döndürür."""
+    """Inspects an npm script string. Returns (findings, files it runs)."""
     seen = set() if seen is None else seen
     results, refs = [], []
     for rx, msg in REMOTE_RULES:
         if rx.search(cmd):
-            results.append((HIGH, msg))
+            results.append((HIGH, _p(msg)))
             return results, refs
     if RX_PS_ENC.search(cmd) or RX_LOLBIN_HIGH.search(cmd):
-        return [(HIGH, "gizlenmiş/kötüye kullanılan Windows komutu")], refs
+        return [(HIGH, _t("hidden/abused Windows command", "gizlenmiş/kötüye kullanılan Windows komutu"))], refs
     if RX_SCRIPT_DECODE.search(cmd):
-        results.append((HIGH, "kodlanmış içerik çözülüyor/eval kullanılıyor"))
+        results.append((HIGH, _t("decodes encoded content/uses eval", "kodlanmış içerik çözülüyor/eval kullanılıyor")))
     for rx, msg in PERSIST_RULES:
         if rx.search(cmd):
-            results.append((HIGH, msg))
+            results.append((HIGH, _p(msg)))
             break
     if RX_SCRIPT_NET.search(cmd):
-        results.append((MEDIUM, f"ağa erişiyor: {cmd[:80]}"))
+        results.append((MEDIUM, _t(f"accesses the network: {cmd[:80]}", f"ağa erişiyor: {cmd[:80]}")))
     if RX_SCRIPT_INLINE.search(cmd):
-        results.append((MEDIUM, f"satır içi kod çalıştırıyor: {cmd[:80]}"))
+        results.append((MEDIUM, _t(f"runs inline code: {cmd[:80]}", f"satır içi kod çalıştırıyor: {cmd[:80]}")))
     if results:
         return results, refs
     for part in re.split(r"&&|\|\||;|\|", cmd):
@@ -1342,14 +1543,15 @@ def analyze_script(cmd: str, scripts: dict, depth: int = 0, seen=None):
         if files:
             refs += files
             continue
-        results.append((MEDIUM, f"kurulumda komut çalışıyor: {part[:80]}"))
+        results.append((MEDIUM, _t(f"runs a command during install: {part[:80]}",
+                                   f"kurulumda komut çalışıyor: {part[:80]}")))
     if not results and not refs and depth == 0:
-        results.append((LOW, f"bilinen zararsız komut: {cmd[:60]}"))
+        results.append((LOW, _t(f"known harmless command: {cmd[:60]}", f"bilinen zararsız komut: {cmd[:60]}")))
     return results, refs
 
 
 # ---------------------------------------------------------------------------
-# Hedef tarama (klasör / arşiv / tek dosya / git URL)
+# Scanning a target (folder / archive / single file / git URL)
 # ---------------------------------------------------------------------------
 def scan_target(target: str, include_all: bool = False, ignore_patterns=(),
                 respect_repo_ignore: bool = False, branch: str | None = None,
@@ -1373,7 +1575,7 @@ def scan_target(target: str, include_all: bool = False, ignore_patterns=(),
             try:
                 sc.run(iter_tar(target, max_file_bytes))
             except (tarfile.TarError, EOFError, OSError) as exc:
-                raise ScanError(f"tar arşivi okunamadı: {exc}")
+                raise ScanError(_t(f"tar archive could not be read: {exc}", f"tar arşivi okunamadı: {exc}"))
             return ScanResult(target, sc.findings, sc.stats)
         sc = Scanner("file", **opts)
         size, data = _read_limited(target, max_file_bytes)
@@ -1388,7 +1590,7 @@ def scan_target(target: str, include_all: bool = False, ignore_patterns=(),
             return ScanResult(target, sc.findings, sc.stats)
         finally:
             _rmtree(work)
-    raise ScanError(f"hedef bulunamadı: {target}")
+    raise ScanError(_t(f"target not found: {target}", f"hedef bulunamadı: {target}"))
 
 
 def _safe_is_tar(path: str) -> bool:
@@ -1399,63 +1601,82 @@ def _safe_is_tar(path: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Özet çıktısı (6-15 satır)
+# Summary output (6-15 lines)
 # ---------------------------------------------------------------------------
 HEADLINE = {
-    0: "YEŞİL — belirgin bir risk işareti bulunmadı",
-    1: "SARI — kurmadan/çalıştırmadan önce aşağıdakileri inceleyin",
-    2: "KIRMIZI — kurmayın/çalıştırmayın: ciddi risk işaretleri var",
+    0: ("GREEN — no clear risk signs found",
+        "YEŞİL — belirgin bir risk işareti bulunmadı"),
+    1: ("YELLOW — review the items below before installing/running",
+        "SARI — kurmadan/çalıştırmadan önce aşağıdakileri inceleyin"),
+    2: ("RED — do not install/run: serious risk signs",
+        "KIRMIZI — kurmayın/çalıştırmayın: ciddi risk işaretleri var"),
 }
 ADVICE = {
-    0: "Öneri: Kurabilirsiniz; yine de bağımlılıkların kendisi bu taramaya dahil değildir.",
-    1: "Öneri: İşaretli dosyaları açıp okuyun; emin değilseniz kurmayın.",
-    2: "Öneri: Kurmayın. İşaretli satırları inceleyin; yanlış alarm olduğuna eminseniz --verbose ile tüm bulgulara bakın.",
+    0: ("Advice: You can install it; note that its own dependencies are not part of this scan.",
+        "Öneri: Kurabilirsiniz; yine de bağımlılıkların kendisi bu taramaya dahil değildir."),
+    1: ("Advice: Open and read the flagged files; if you are not sure, do not install.",
+        "Öneri: İşaretli dosyaları açıp okuyun; emin değilseniz kurmayın."),
+    2: ("Advice: Do not install. Review the flagged lines; if you are sure it is a false alarm, "
+        "see every finding with --verbose.",
+        "Öneri: Kurmayın. İşaretli satırları inceleyin; yanlış alarm olduğuna eminseniz "
+        "--verbose ile tüm bulgulara bakın."),
 }
 
 
 def format_summary(res: ScanResult, verbose: bool = False) -> str:
     lvl = res.level
     st = res.stats
-    lines = [f"repo-guard {__version__}: {HEADLINE[lvl]}", f"Hedef: {res.target}"]
-    stat = (f"Taranan: {st.get('files', 0)} dosya ({st.get('text_files', 0)} metin, "
-            f"{st.get('binary_files', 0)} ikili")
+    lines = [f"repo-guard {__version__}: {_p(HEADLINE[lvl])}", _t("Target: ", "Hedef: ") + res.target]
+    files, texts, bins = st.get("files", 0), st.get("text_files", 0), st.get("binary_files", 0)
+    stat = _t(f"Scanned: {files} file{_s(files)} ({texts} text, {bins} binary",
+              f"Taranan: {files} dosya ({texts} metin, {bins} ikili")
     if st.get("symlinks"):
-        stat += f", {st['symlinks']} sembolik bağ"
+        stat += _t(f", {st['symlinks']} symlink{_s(st['symlinks'])}", f", {st['symlinks']} sembolik bağ")
     stat += ")"
     if st.get("skipped_dirs"):
         sk = st["skipped_dirs"]
-        stat += f"; atlanan: {', '.join(sk[:3])}{' …' if len(sk) > 3 else ''} (--all ile dahil edin)"
+        listed = ", ".join(sk[:3]) + (" …" if len(sk) > 3 else "")
+        stat += _t(f"; skipped: {listed} (include with --all)", f"; atlanan: {listed} (--all ile dahil edin)")
     lines.append(stat)
     for err in res.errors:
-        lines.append(f"[HATA] {err}")
+        lines.append(_t("[ERROR] ", "[HATA] ") + err)
     ordered = sorted(res.findings, key=lambda f: (-f.severity, f.path, f.line))
     main = [f for f in ordered if f.severity >= MEDIUM]
     lows = [f for f in ordered if f.severity == LOW]
     shown = ordered if verbose else main[:MAX_SHOWN]
     for f in shown:
-        lines.append(f"[{SEV_TR[f.severity]}] {f.location()} — {CATEGORY_TR.get(f.category, f.category)}: {f.message}")
+        lines.append(f"[{sev_label(f.severity)}] {f.location()} — {category_label(f.category)}: {f.message}")
         if verbose and f.evidence:
             lines.append(f"      > {f.evidence}")
     if not verbose and len(main) > len(shown):
-        lines.append(f"... ve {len(main) - len(shown)} bulgu daha (tamamı için --verbose ya da --json)")
+        more = len(main) - len(shown)
+        lines.append(_t(f"... and {more} more finding{_s(more)} (see all with --verbose or --json)",
+                        f"... ve {more} bulgu daha (tamamı için --verbose ya da --json)"))
     if not verbose:
         secrets = [f for f in lows if f.category == "secret"]
         others = len(lows) - len(secrets)
         if secrets:
-            lines.append(f"Bilgi: {len(secrets)} olası sır (anahtar/token) — kendi reponuzsa yayınlamadan temizleyin.")
+            lines.append(_t(f"Info: {len(secrets)} possible secret{_s(len(secrets))} (keys/tokens) — "
+                            "if this is your own repo, remove them before publishing.",
+                            f"Bilgi: {len(secrets)} olası sır (anahtar/token) — "
+                            "kendi reponuzsa yayınlamadan temizleyin."))
         if others:
-            lines.append(f"Bilgi: {others} düşük önemli not (--verbose ile görün).")
+            lines.append(_t(f"Info: {others} low-severity note{_s(others)} (see with --verbose).",
+                            f"Bilgi: {others} düşük önemli not (--verbose ile görün)."))
     if lvl == 0 and not main:
-        lines.append("Kontrol edilenler: kurulum betikleri, veri sızdırma, gizlenmiş kod, indir-çalıştır, "
-                     "ikili/git hook, kalıcılık, sırlar.")
-    lines.append(ADVICE[lvl])
+        lines.append(_t("Checked: install scripts, data exfiltration, obfuscated code, download-and-run, "
+                        "binaries/git hooks, persistence, secrets.",
+                        "Kontrol edilenler: kurulum betikleri, veri sızdırma, gizlenmiş kod, indir-çalıştır, "
+                        "ikili/git hook, kalıcılık, sırlar."))
+    lines.append(_p(ADVICE[lvl]))
     if lvl == 0:
-        lines.append("Not: Bu statik bir ön kontroldür; temiz sonuç kesin güvenlik garantisi değildir.")
+        lines.append(_t("Note: This is a static pre-check; a clean result is not a guarantee of safety.",
+                        "Not: Bu statik bir ön kontroldür; temiz sonuç kesin güvenlik garantisi değildir."))
     return "\n".join(lines)
 
 
 # ---------------------------------------------------------------------------
-# Komut değerlendirme (Claude Code kancası ve check-cmd)
+# Command evaluation (Claude Code hook and check-cmd)
 # ---------------------------------------------------------------------------
 HOOK_PREFILTER = _rx(r"\b(?:git|gh|npm|pnpm|yarn|pip[0-9.]*|uv|python[0-9.]*|py|curl|wget|iwr|irm"
                      r"|invoke-webrequest|invoke-restmethod|iex|invoke-expression|powershell|pwsh|bash|sh"
@@ -1465,7 +1686,7 @@ RX_URL = re.compile(r"https?://[^\s'\"|)<>;]+", re.I)
 
 @dataclass
 class CommandVerdict:
-    items: list = field(default_factory=list)  # (sev, etiket, mesaj)
+    items: list = field(default_factory=list)  # (sev, label, message)
 
     @property
     def level(self) -> int:
@@ -1477,7 +1698,7 @@ class CommandVerdict:
 
 
 def split_segments(cmd: str) -> list:
-    """Komutu &&, ||, ;, |, & ve satır sonlarından böler (tırnaklara saygı duyar)."""
+    """Splits a command on &&, ||, ;, |, & and newlines (respects quotes)."""
     segs, cur, q, i = [], [], None, 0
     while i < len(cmd):
         c = cmd[i]
@@ -1568,7 +1789,7 @@ def evaluate_command(command: str, cwd: str, do_clone: bool | None = None, _dept
         return ev
     short = command.strip().replace("\n", " ")[:80]
 
-    # 1) indir ve doğrudan çalıştır
+    # 1) download and run directly
     for rx, msg in REMOTE_RULES:
         m = rx.search(command)
         if m:
@@ -1576,15 +1797,20 @@ def evaluate_command(command: str, cwd: str, do_clone: bool | None = None, _dept
             u = url.group(0) if url else ""
             risky = bool(RX_RAW_IP_URL.search(u) or RX_EXFIL_ENDPOINT.search(u))
             sev = HIGH if risky else MEDIUM
-            extra = " (adres doğrudan IP/şüpheli servis)" if risky else ""
-            ev.add(sev, short, f"{msg}{extra}. Önce dosyayı indirip `repo_guard.py scan <dosya>` ile tarayın.")
+            extra = _t(" (address is a raw IP/suspicious service)", " (adres doğrudan IP/şüpheli servis)") \
+                if risky else ""
+            ev.add(sev, short, _p(msg) + extra + _t(
+                ". Download the file first and scan it with `repo_guard.py scan <file>`.",
+                ". Önce dosyayı indirip `repo_guard.py scan <dosya>` ile tarayın."))
             break
     if RX_PS_ENC.search(command):
-        ev.add(HIGH, short, "PowerShell -EncodedCommand: komut gizlenmiş; açık (düz metin) haliyle yazın.")
+        ev.add(HIGH, short, _t("PowerShell -EncodedCommand: the command is hidden; write it out in plain text.",
+                               "PowerShell -EncodedCommand: komut gizlenmiş; açık (düz metin) haliyle yazın."))
     if RX_LOLBIN_HIGH.search(command):
-        ev.add(HIGH, short, "Windows aracı (certutil/mshta/regsvr32/rundll32) indirme/çözme için kullanılıyor.")
+        ev.add(HIGH, short, _t("Windows tool (certutil/mshta/regsvr32/rundll32) is used to download/decode.",
+                               "Windows aracı (certutil/mshta/regsvr32/rundll32) indirme/çözme için kullanılıyor."))
 
-    # 2) parça parça komutlar
+    # 2) command segments one by one
     downloaded = {}
     for seg in split_segments(command):
         toks = _strip_prefix(tokenize(seg))
@@ -1629,8 +1855,11 @@ def evaluate_command(command: str, cwd: str, do_clone: bool | None = None, _dept
             if hit and (prog in ("bash", "sh", "zsh", "python", "python3", "py", "node", "powershell",
                                  "pwsh", "iex", "invoke-expression", "source", ".")
                         or _prog(toks[0]) in hit):
-                ev.add(MEDIUM, short, f"indirilen dosya ({sorted(hit)[0]}) incelenmeden çalıştırılıyor. "
-                                      "Önce `repo_guard.py scan <dosya>` ile tarayın.")
+                f = sorted(hit)[0]
+                ev.add(MEDIUM, short, _t(f"the downloaded file ({f}) is run without review. "
+                                         "Scan it first with `repo_guard.py scan <file>`.",
+                                         f"indirilen dosya ({f}) incelenmeden çalıştırılıyor. "
+                                         "Önce `repo_guard.py scan <dosya>` ile tarayın."))
         if prog == "git":
             _eval_git(args, cwd, ev, do_clone)
         elif prog == "gh" and args[:2] == ["repo", "clone"] and len(args) > 2:
@@ -1672,10 +1901,13 @@ def _eval_git(args, cwd, ev, do_clone):
     while j < len(rest):
         a = rest[j]
         if a in ("-u", "--upload-pack") or a.startswith("--upload-pack="):
-            ev.add(HIGH, "git clone", "git clone --upload-pack keyfi komut çalıştırır.")
+            ev.add(HIGH, "git clone", _t("git clone --upload-pack runs an arbitrary command.",
+                                         "git clone --upload-pack keyfi komut çalıştırır."))
         if a in ("-c", "--config") and j + 1 < len(rest) and re.match(
                 r"(?i)core\.(?:sshCommand|fsmonitor|hooksPath)|protocol\.\w+\.allow=always", rest[j + 1]):
-            ev.add(HIGH, "git clone", f"git clone komut çalıştırabilen ayar ile çağrılıyor ({rest[j + 1][:60]}).")
+            opt = rest[j + 1][:60]
+            ev.add(HIGH, "git clone", _t(f"git clone is called with a setting that can run commands ({opt}).",
+                                         f"git clone komut çalıştırabilen ayar ile çağrılıyor ({opt})."))
         if a in GIT_CLONE_VALUE_OPTS:
             if a in ("-b", "--branch") and j + 1 < len(rest):
                 branch = rest[j + 1]
@@ -1690,10 +1922,11 @@ def _eval_git(args, cwd, ev, do_clone):
             pos.append(a)
         j += 1
     if not pos or any(s >= HIGH and l == "git clone" for s, l, _m in ev.items):
-        return  # komut zaten engellenecek; ağa çıkmaya gerek yok
+        return  # the command will be blocked anyway; no need to go online
     url = pos[0]
     if "::" in url.split("/")[0]:
-        ev.add(HIGH, f"git clone {url[:60]}", "git 'ext::'/'fd::' adresi komut çalıştırır.")
+        ev.add(HIGH, f"git clone {url[:60]}", _t("a git 'ext::'/'fd::' address runs commands.",
+                                                  "git 'ext::'/'fd::' adresi komut çalıştırır."))
         return
     local = _resolve(cwd, url)
     if not looks_like_git_url(url) and os.path.isdir(local):
@@ -1713,7 +1946,8 @@ def _eval_clone_url(url, branch, ev, do_clone, label):
             sc = Scanner("git")
             sc.run(iter_git_tree(repo, MAX_FILE_BYTES))
         except (ScanError, subprocess.SubprocessError, OSError) as exc:
-            ev.add(MEDIUM, label, f"önceden taranamadı ({exc}); kendiniz inceleyin.")
+            ev.add(MEDIUM, label, _t(f"could not be scanned in advance ({exc}); review it yourself.",
+                                     f"önceden taranamadı ({exc}); kendiniz inceleyin."))
             return
         _add_scan_findings(ev, label, ScanResult(url, sc.findings, sc.stats))
     finally:
@@ -1723,16 +1957,17 @@ def _eval_clone_url(url, branch, ev, do_clone, label):
 def _add_scan_findings(ev, label, res: ScanResult, limit: int = 4):
     main = sorted([f for f in res.findings if f.severity >= MEDIUM], key=lambda f: (-f.severity, f.path))
     for f in main[:limit]:
-        ev.add(f.severity, label, f"{f.location()} {CATEGORY_TR.get(f.category, f.category)}: {f.message}")
+        ev.add(f.severity, label, f"{f.location()} {category_label(f.category)}: {f.message}")
     if len(main) > limit:
-        ev.add(main[limit].severity, label, f"... ve {len(main) - limit} bulgu daha")
+        more = len(main) - limit
+        ev.add(main[limit].severity, label, _t(f"... and {more} more finding{_s(more)}", f"... ve {more} bulgu daha"))
 
 
 def _scan_local(path, ev, label):
     try:
         res = scan_target(path)
     except (ScanError, OSError) as exc:
-        ev.add(MEDIUM, label, f"taranamadı: {exc}")
+        ev.add(MEDIUM, label, _t(f"could not be scanned: {exc}", f"taranamadı: {exc}"))
         return
     _add_scan_findings(ev, label, res)
 
@@ -1791,7 +2026,7 @@ def _eval_npm_spec(prog, spec, cwd, ev, do_clone):
             url, _, ref = spec.partition("#")
             _eval_clone_url(url, ref or None, ev, do_clone, label)
         else:
-            ev.add(MEDIUM, label, "paket doğrudan bir URL'den kuruluyor; çevrimdışı taranamadı.")
+            ev.add(MEDIUM, label, _url_install_msg())
         return
     if spec.startswith(("file:", ".", "/", "~")) or re.match(r"^[A-Za-z]:[\\/]", spec) or \
             spec.endswith((".tgz", ".tar.gz", ".tar")):
@@ -1799,7 +2034,7 @@ def _eval_npm_spec(prog, spec, cwd, ev, do_clone):
         if os.path.exists(p):
             _scan_local(p, ev, label)
         return
-    if re.match(r"^[\w.-]+/[\w.-]+(?:#.+)?$", spec):  # GitHub kısaltması kullanıcı/repo
+    if re.match(r"^[\w.-]+/[\w.-]+(?:#.+)?$", spec):  # GitHub shorthand user/repo
         url, _, ref = spec.partition("#")
         _eval_clone_url(f"https://github.com/{url}.git", ref or None, ev, do_clone, label)
         return
@@ -1808,7 +2043,12 @@ def _eval_npm_spec(prog, spec, cwd, ev, do_clone):
     name = "@" + spec[1:].split("@")[0] if spec.startswith("@") else spec.split("@")[0]
     sq = typosquat_of(name, "npm")
     if sq:
-        ev.add(MEDIUM, label, f"'{name}' adı popüler '{sq}' paketine çok benziyor (yazım hatası ya da taklit paket olabilir).")
+        ev.add(MEDIUM, label, _typo_cmd_msg(name, sq))
+
+
+def _url_install_msg() -> str:
+    return _t("the package is installed straight from a URL; it cannot be scanned offline.",
+              "paket doğrudan bir URL'den kuruluyor; çevrimdışı taranamadı.")
 
 
 PIP_VALUE_OPTS = {"-c", "--constraint", "-i", "--index-url", "--extra-index-url", "-f", "--find-links",
@@ -1871,7 +2111,7 @@ def _eval_pip_spec(spec, cwd, ev, do_clone):
         _eval_clone_url(url, ref, ev, do_clone, label)
         return
     if spec.startswith(("http://", "https://")):
-        ev.add(MEDIUM, label, "paket doğrudan bir URL'den kuruluyor; çevrimdışı taranamadı.")
+        ev.add(MEDIUM, label, _url_install_msg())
         return
     if spec.startswith((".", "/", "~", "file:")) or re.match(r"^[A-Za-z]:[\\/]", spec) or \
             spec.endswith((".whl", ".tar.gz", ".zip")):
@@ -1882,26 +2122,28 @@ def _eval_pip_spec(spec, cwd, ev, do_clone):
     name = re.split(r"[\[<>=!~;@\s]", spec, maxsplit=1)[0]
     sq = typosquat_of(name, "pypi")
     if sq:
-        ev.add(MEDIUM, label, f"'{name}' adı popüler '{sq}' paketine çok benziyor (yazım hatası ya da taklit paket olabilir).")
+        ev.add(MEDIUM, label, _typo_cmd_msg(name, sq))
 
 
 def format_command_reason(ev: CommandVerdict, max_lines: int = 7) -> str:
     lvl = ev.level
-    head = ("repo-guard KIRMIZI: komut engellendi." if lvl >= HIGH
-            else "repo-guard SARI: onaylamadan önce inceleyin.")
+    head = (_t("repo-guard RED: command blocked.", "repo-guard KIRMIZI: komut engellendi.") if lvl >= HIGH
+            else _t("repo-guard YELLOW: review before approving.", "repo-guard SARI: onaylamadan önce inceleyin."))
     items = sorted(ev.items, key=lambda it: -it[0])
     lines = [head]
     for sev, label, msg in items[:max_lines]:
-        lines.append(f"- [{SEV_TR[sev]}] {label}: {msg}")
+        lines.append(f"- [{sev_label(sev)}] {label}: {msg}")
     if len(items) > max_lines:
-        lines.append(f"- ... ve {len(items) - max_lines} bulgu daha")
+        more = len(items) - max_lines
+        lines.append(_t(f"- ... and {more} more finding{_s(more)}", f"- ... ve {more} bulgu daha"))
     script = os.path.abspath(__file__).replace("\\", "/")
-    lines.append(f'Ayrıntı: python "{script}" scan <hedef> --verbose')
+    lines.append(_t(f'Details: python "{script}" scan <target> --verbose',
+                    f'Ayrıntı: python "{script}" scan <hedef> --verbose'))
     return "\n".join(lines)
 
 
 def hook_main(stdin=None, stdout=None) -> int:
-    """Claude Code PreToolUse kancası. Temizse hiçbir şey yazmaz."""
+    """Claude Code PreToolUse hook. Prints nothing when the command is clean."""
     stdin = stdin or sys.stdin.buffer
     stdout = stdout or sys.stdout
     try:
@@ -1920,8 +2162,9 @@ def hook_main(stdin=None, stdout=None) -> int:
     cwd = data.get("cwd") if isinstance(data.get("cwd"), str) and os.path.isdir(data.get("cwd")) else os.getcwd()
     try:
         ev = evaluate_command(command, cwd)
-    except Exception as exc:  # kanca asla sessizce çökmesin
-        ev = CommandVerdict([(MEDIUM, "repo-guard", f"komut değerlendirilirken hata: {exc}")])
+    except Exception as exc:  # the hook must never crash silently
+        ev = CommandVerdict([(MEDIUM, "repo-guard", _t(f"error while evaluating the command: {exc}",
+                                                       f"komut değerlendirilirken hata: {exc}"))])
     if ev.level < MEDIUM:
         return 0
     out = {"hookSpecificOutput": {
@@ -1935,12 +2178,12 @@ def hook_main(stdin=None, stdout=None) -> int:
 
 
 # ---------------------------------------------------------------------------
-# Komut satırı
+# Command line
 # ---------------------------------------------------------------------------
 def _configure_stdout():
-    """Konsola yazarken Python zaten Unicode kullanır. Çıktı yönlendirildiğinde
-    (boru, dosya, Claude Code) Windows'un eski kod sayfası Türkçe harfleri
-    bozmasın diye UTF-8'e geçilir; PYTHONIOENCODING verilmişse ona dokunulmaz."""
+    """Python already writes Unicode to a console. When output is redirected
+    (pipe, file, Claude Code), switch to UTF-8 so Windows' legacy code page
+    does not mangle non-ASCII letters; an explicit PYTHONIOENCODING wins."""
     for stream in (sys.stdout, sys.stderr):
         try:
             if not os.environ.get("PYTHONIOENCODING") and not stream.isatty():
@@ -1951,32 +2194,73 @@ def _configure_stdout():
             pass
 
 
+def _pop_lang(argv) -> tuple:
+    """Takes --lang out of argv before argparse runs, so help texts are
+    localized too and --lang works anywhere on the line."""
+    rest, lang, i = [], None, 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--lang" and i + 1 < len(argv):
+            lang = argv[i + 1]
+            i += 2
+            continue
+        if a.startswith("--lang="):
+            lang = a.split("=", 1)[1]
+        else:
+            rest.append(a)
+        i += 1
+    return rest, lang
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     _configure_stdout()
+    argv, requested = _pop_lang(argv)
+    if requested is not None:
+        if requested not in LANGS:
+            print(f"repo-guard: --lang must be one of: {', '.join(LANGS)}", file=sys.stderr)
+            return 3
+        set_lang(requested)
     if argv and argv[0] not in ("scan", "hook", "check-cmd", "-h", "--help", "--version"):
         argv = ["scan"] + argv
+    lang_kw = dict(choices=LANGS, default=argparse.SUPPRESS,
+                   help=_t("output language (default: system language, else English)",
+                           "çıktı dili (varsayılan: sistem dili, değilse İngilizce)"))
     ap = argparse.ArgumentParser(prog="repo_guard.py",
-                                 description="Dışarıdan gelen kodu kurmadan önce tarar (çevrimdışı, bağımlılıksız).")
+                                 description=_t("Scans outside code before you install it (offline, no dependencies).",
+                                                "Dışarıdan gelen kodu kurmadan önce tarar (çevrimdışı, bağımlılıksız)."))
     ap.add_argument("--version", action="version", version=f"repo-guard {__version__}")
+    ap.add_argument("--lang", **lang_kw)
     sub = ap.add_subparsers(dest="cmd")
-    sp = sub.add_parser("scan", help="klasör, zip/tar arşivi, tek dosya ya da git URL'si tara")
+    sp = sub.add_parser("scan", help=_t("scan a folder, zip/tar archive, single file or git URL",
+                                        "klasör, zip/tar arşivi, tek dosya ya da git URL'si tara"))
     sp.add_argument("target")
-    sp.add_argument("--json", action="store_true", help="makine okunur JSON çıktı")
-    sp.add_argument("-v", "--verbose", action="store_true", help="düşük önemliler dahil tüm bulgular")
-    sp.add_argument("--all", action="store_true", help="node_modules ve sanal ortamları da tara")
-    sp.add_argument("--ignore", action="append", default=[], metavar="KALIP",
-                    help="bu kalıba uyan yolları yok say (birden çok kez verilebilir)")
+    sp.add_argument("--json", action="store_true", help=_t("machine-readable JSON output", "makine okunur JSON çıktı"))
+    sp.add_argument("-v", "--verbose", action="store_true",
+                    help=_t("every finding, low severity included", "düşük önemliler dahil tüm bulgular"))
+    sp.add_argument("--all", action="store_true",
+                    help=_t("also scan node_modules and virtual environments",
+                            "node_modules ve sanal ortamları da tara"))
+    sp.add_argument("--ignore", action="append", default=[], metavar=_t("PATTERN", "KALIP"),
+                    help=_t("ignore paths matching this pattern (can be repeated)",
+                            "bu kalıba uyan yolları yok say (birden çok kez verilebilir)"))
     sp.add_argument("--respect-repo-ignore", action="store_true",
-                    help=f"taranan reponun {REPO_IGNORE_FILE} dosyasını dikkate al (varsayılan: hayır)")
-    sp.add_argument("--branch", help="git URL'si için dal/etiket")
+                    help=_t(f"honor the scanned repo's {REPO_IGNORE_FILE} file (default: no)",
+                            f"taranan reponun {REPO_IGNORE_FILE} dosyasını dikkate al (varsayılan: hayır)"))
+    sp.add_argument("--branch", help=_t("branch/tag for a git URL", "git URL'si için dal/etiket"))
     sp.add_argument("--max-file-mb", type=float, default=MAX_FILE_BYTES / 1024 / 1024)
-    cp = sub.add_parser("check-cmd", help="bir kabuk komutunu kancanın göreceği gibi değerlendir")
+    sp.add_argument("--lang", **lang_kw)
+    cp = sub.add_parser("check-cmd", help=_t("evaluate a shell command the way the hook sees it",
+                                             "bir kabuk komutunu kancanın göreceği gibi değerlendir"))
     cp.add_argument("command")
     cp.add_argument("--cwd", default=os.getcwd())
     cp.add_argument("--json", action="store_true")
-    cp.add_argument("--no-clone", action="store_true", help="git URL'lerini önceden klonlayıp tarama")
-    sub.add_parser("hook", help="Claude Code PreToolUse kancası (JSON stdin'den)")
+    cp.add_argument("--no-clone", action="store_true",
+                    help=_t("do not clone and scan git URLs in advance", "git URL'lerini önceden klonlayıp tarama"))
+    cp.add_argument("--lang", **lang_kw)
+    hp = sub.add_parser("hook", help=_t("Claude Code PreToolUse hook (JSON on stdin)",
+                                        "Claude Code PreToolUse kancası (JSON stdin'den)"))
+    hp.add_argument("--lang", **lang_kw)
     args = ap.parse_args(argv)
 
     if args.cmd == "hook":
@@ -1986,11 +2270,13 @@ def main(argv=None) -> int:
                               do_clone=False if args.no_clone else None)
         lvl = 2 if ev.level >= HIGH else 1 if ev.level >= MEDIUM else 0
         if args.json:
-            print(json.dumps({"verdict": VERDICT_TR[lvl], "verdict_en": VERDICT_EN[lvl], "exit_code": lvl,
+            print(json.dumps({"verdict": VERDICT_EN[lvl], "verdict_label": verdict_label(lvl),
+                              "lang": get_lang(), "exit_code": lvl,
                               "items": [{"severity": SEV_EN[s], "label": l, "message": m}
                                         for s, l, m in ev.items]}, ensure_ascii=True, indent=2))
         elif lvl == 0:
-            print("YEŞİL — kanca bu komut için hiçbir şey yazmaz (sessizce izin verilir).")
+            print(_t("GREEN — the hook prints nothing for this command (allowed silently).",
+                     "YEŞİL — kanca bu komut için hiçbir şey yazmaz (sessizce izin verilir)."))
         else:
             print(format_command_reason(ev))
         return lvl
@@ -2005,7 +2291,7 @@ def main(argv=None) -> int:
         if args.json:
             print(json.dumps({"tool": "repo-guard", "error": str(exc), "exit_code": 3}, ensure_ascii=True))
         else:
-            print(f"repo-guard: HATA — {exc}", file=sys.stderr)
+            print(_t(f"repo-guard: ERROR — {exc}", f"repo-guard: HATA — {exc}"), file=sys.stderr)
         return 3
     if args.json:
         print(json.dumps(res.to_dict(), ensure_ascii=True, indent=2))
