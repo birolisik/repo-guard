@@ -201,7 +201,8 @@ https://github.com/birolisik/repo-guard reposunu README'deki adımlarla kur.
 ```
 
 Claude ayar dosyasını değiştirmeden önce Claude Code kendi onay penceresini açar;
-"Evet" demeniz yeterli. Kurulum bir kez yapılır: bundan sonra Claude'un
+"Evet" demeniz yeterli. Bilgisayarda Python yoksa Claude onu da kurmayı önerir,
+kurmadan önce sorar. Kurulum bir kez yapılır: bundan sonra Claude'un
 çalıştırdığı her `git clone`, `npm install`, `pip install` ve `curl | sh`
 kendiliğinden taranır.
 
@@ -212,6 +213,14 @@ kendiliğinden taranır.
 2. Bu bilgisayarda çalışan Python komutunu bul (`python`, `py` ya da `python3`;
    sürüm 3.8 veya üstü olmalı) ve testleri çalıştır:
    `<python> -m unittest discover -s tests`. Testler geçmezse dur ve kullanıcıya söyle.
+   Python 3.8+ bulunamazsa (Windows'ta yalnız Microsoft Store'u açan `python`
+   da yok sayılır) kullanıcıya söyle ve kurmayı öner: Windows'ta
+   `winget install -e --id Python.Python.3.12`, macOS'ta `brew install python`,
+   Linux'ta dağıtımın paket yöneticisi. Yalnız kullanıcı onaylarsa kur; sonra
+   sürümü yeniden kontrol et (Windows'ta PATH değişikliği yalnız yeni
+   terminallere yansıdığı için yeni bir terminalde ya da
+   `%LOCALAPPDATA%\Programs\Python` altındaki tam yolla) ve bu adımdan devam et.
+   Kullanıcı istemezse dur.
 3. Kancayı `~/.claude/settings.json` dosyasına ekle (Windows'ta
    `%USERPROFILE%\.claude\settings.json`). Dosyadaki diğer ayarları ve kancaları
    koru; varsa mevcut `hooks.PreToolUse` listesine bu nesneyi ekle, aynı kanca

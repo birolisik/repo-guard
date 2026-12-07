@@ -195,7 +195,8 @@ Install https://github.com/birolisik/repo-guard by following the steps in its RE
 ```
 
 Before Claude changes your settings file, Claude Code shows its own approval
-prompt; just say "Yes". You install it once: from then on every `git clone`,
+prompt; just say "Yes". If Python is missing, Claude offers to install it and
+asks first. You install it once: from then on every `git clone`,
 `npm install`, `pip install` and `curl | sh` that Claude runs is scanned
 automatically.
 
@@ -206,6 +207,14 @@ automatically.
 2. Find the Python command that works on this machine (`python`, `py` or
    `python3`; version 3.8 or newer) and run the tests:
    `<python> -m unittest discover -s tests`. If the tests fail, stop and tell the user.
+   If no Python 3.8+ is found (on Windows, a `python` that only opens the
+   Microsoft Store counts as missing), tell the user and offer to install it:
+   `winget install -e --id Python.Python.3.12` on Windows, `brew install python`
+   on macOS, the distribution's package manager on Linux. Install only if the
+   user agrees; then check the version again (on Windows in a new terminal, or
+   with the full path under `%LOCALAPPDATA%\Programs\Python`, since PATH changes
+   only reach new terminals) and continue from this step. If the user declines,
+   stop.
 3. Add the hook to `~/.claude/settings.json` (on Windows
    `%USERPROFILE%\.claude\settings.json`). Keep every other setting and hook in
    the file; if a `hooks.PreToolUse` list exists, append this object to it, and do
