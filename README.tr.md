@@ -211,16 +211,19 @@ kendiliğinden taranır.
 
 **Claude için kurulum adımları** (Claude bu bölümü okuyup sırayla uygular):
 
-0. Bu adımlar kullanıcının bilgisayarında komut çalıştırabilmeyi (Claude Code)
-   gerektirir. Orada komut çalıştıramıyorsan (ör. claude.ai sohbeti) adımları
-   deneme: sohbette repo-guard skill olarak çalışır. Kendi sanal ortamında kod
-   çalıştırabiliyorsan
+0. 1-4. adımlar Claude Code kancası kurar; yalnız Claude Code içindir. Claude
+   sohbetindeysen (claude.ai ya da Claude masaüstü veya mobil uygulamasındaki
+   sohbet), bir araç kullanıcının bilgisayarına erişmeni sağlasa bile bu
+   adımları çalıştırma: sohbette repo-guard skill olarak kurulur. Bunun yerine
+   şunu yap: kendi sanal ortamında kod çalıştırabiliyorsan
    `https://github.com/birolisik/repo-guard/raw/main/skill/repo-guard-skill.zip`
    dosyasını oraya indir ve kullanıcıya dosya olarak sun; kullanıcı onu tek
    tıkla ekler (claude.ai'nin skill dosyasının altında gösterdiği kaydet /
    "Copy to your skills" düğmesi). Olmuyorsa
    [Claude sohbeti (claude.ai)](#claude-sohbeti-claudeai) bölümünü adım adım
    anlat. Skill'i eklemek her zaman kullanıcının tıklamasıdır; kuruldu deme.
+   Kullanıcı Claude Code da kullanıyorsa kancayı kurmak için aynı cümleyi
+   oraya da yazmasını söyle.
 1. Repoyu kalıcı bir klasöre klonla (geçici klasöre değil; kanca bu dosyayı her
    komutta çalıştıracak). Örnek: kullanıcının ana klasöründe `repo-guard`. O
    klasörde bu reponun bir kopyası zaten varsa onun yerine içinde `git pull`

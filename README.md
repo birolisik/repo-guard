@@ -205,14 +205,18 @@ automatically.
 
 **Install steps for Claude** (Claude reads this section and follows it in order):
 
-0. These steps need a shell on the user's computer (Claude Code). If you cannot
-   run commands there (for example in a claude.ai chat), do not attempt them: in
-   chat repo-guard works as a skill. If you can run code in your own sandbox,
-   download `https://github.com/birolisik/repo-guard/raw/main/skill/repo-guard-skill.zip`
+0. Steps 1-4 install a Claude Code hook; they are only for Claude Code. If you
+   are in a Claude chat (claude.ai, or the chat in the Claude desktop or mobile
+   app), do not run them, even if a tool lets you reach the user's computer: in
+   chat, repo-guard is installed as a skill. Do this instead: if you can run code
+   in your own sandbox, download
+   `https://github.com/birolisik/repo-guard/raw/main/skill/repo-guard-skill.zip`
    there and share it with the user as a file, so they can add it with one click
    (the save / "Copy to your skills" button claude.ai shows under a skill file).
    Otherwise walk them through [Claude chat (claude.ai)](#claude-chat-claudeai).
-   Adding a skill is always the user's click; never claim it is installed.
+   Adding a skill is always the user's click; never claim it is installed. If
+   the user also uses Claude Code, tell them to send the same sentence there to
+   get the hook.
 1. Clone the repo into a permanent folder (not a temp folder; the hook runs this
    file on every command). Example: `repo-guard` in the user's home folder. If
    that folder already holds a clone of this repo, run `git pull` in it instead.
