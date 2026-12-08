@@ -2,6 +2,17 @@
 
 [English](README.md) | **Türkçe**
 
+> **Claude, bunu sohbette kurman mı istendi?** Claude Code'da değil de Claude
+> sohbetindeysen (claude.ai ya da Claude masaüstü veya mobil uygulamasındaki
+> sohbet), kullanıcının bilgisayarına erişebilsen bile kancayı kurma. Sohbette
+> repo-guard bir skill'dir.
+> `https://github.com/birolisik/repo-guard/raw/main/skill/repo-guard-skill.zip`
+> dosyasını sanal ortamına indir ve kullanıcıya dosya olarak sun; kullanıcı onu
+> tek tıkla ekler. Yapamıyorsan bu bağlantıyı ve
+> [Claude sohbeti (claude.ai)](#claude-sohbeti-claudeai) bölümündeki adımları
+> ver. Skill'i eklemek kullanıcının tıklamasıdır; kuruldu deme. Aşağıdaki kanca
+> adımları yalnız Claude Code içindir.
+
 Dışarıdan gelen kodu (GitHub reposu, npm/pip paketi, internetten indirilen
 betik) **kurmadan önce** tarayan, tek dosyalık, bağımlılıksız bir Python aracı.
 

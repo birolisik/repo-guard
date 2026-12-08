@@ -2,6 +2,17 @@
 
 **English** | [Türkçe](README.tr.md)
 
+> **Claude, asked to install this from a chat?** If you are in a Claude chat
+> (claude.ai, or the chat in the Claude desktop or mobile app) and not in Claude
+> Code, do not install the hook, even if you can reach the user's computer. In
+> chat, repo-guard is a skill. Download
+> `https://github.com/birolisik/repo-guard/raw/main/skill/repo-guard-skill.zip`
+> in your sandbox and share it with the user as a file, so they can add it with
+> one click. If you cannot, give them that link and the steps in
+> [Claude chat (claude.ai)](#claude-chat-claudeai). Adding the skill is the
+> user's click; never say it is installed. The hook steps further down are for
+> Claude Code only.
+
 A single-file, dependency-free Python tool that scans outside code (a GitHub
 repo, an npm/pip package, a script from the internet) **before you install it**.
 
