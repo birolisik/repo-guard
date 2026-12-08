@@ -18,6 +18,9 @@ betik) **kurmadan önce** tarayan, tek dosyalık, bağımlılıksız bir Python 
   (bkz. [Dil](#dil)).
 - **Claude'a kurdurulabilir:** "bunu kur" demeniz yeterli (bkz.
   [Claude Code'a kurdurmak](#claude-codea-kurdurmak)).
+- **Claude sohbetinde de çalışır:** Claude Code'da kanca, claude.ai'de ise Claude
+  size kurulum adımı vermeden önce repoyu tarayan bir skill olarak çalışır (bkz.
+  [Claude sohbeti (claude.ai)](#claude-sohbeti-claudeai)).
 - **Taranan kod hiçbir zaman çalıştırılmaz.** Yalnız metin olarak okunur.
 
 Sonuç üç renktir:
@@ -208,6 +211,11 @@ kendiliğinden taranır.
 
 **Claude için kurulum adımları** (Claude bu bölümü okuyup sırayla uygular):
 
+0. Bu adımlar kullanıcının bilgisayarında komut çalıştırabilmeyi (Claude Code)
+   gerektirir. Orada komut çalıştıramıyorsan (ör. claude.ai sohbeti) adımları
+   deneme: kullanıcıya sohbette repo-guard'ın skill olarak çalıştığını söyle ve
+   [Claude sohbeti (claude.ai)](#claude-sohbeti-claudeai) bölümünü adım adım
+   anlat.
 1. Repoyu kalıcı bir klasöre klonla (geçici klasöre değil; kanca bu dosyayı her
    komutta çalıştıracak). Örnek: kullanıcının ana klasöründe `repo-guard`.
 2. Bu bilgisayarda çalışan Python komutunu bul (`python`, `py` ya da `python3`;
@@ -345,6 +353,35 @@ repo-guard KIRMIZI: komut engellendi.
 
 ---
 
+## Claude sohbeti (claude.ai)
+
+claude.ai sohbetinde Claude bilgisayarınızda bir şey çalıştıramaz, bu yüzden
+kanca orada işe yaramaz. Oradaki risk, Claude'un verdiği kurulum komutlarını
+kopyalayıp kendi terminalinize yapıştırmaktır. Bunun için repo-guard bir skill
+olarak da gelir: Claude size bir repo, paket ya da betik için kurulum adımı
+vermeden önce kodu kendi sanal ortamında (sandbox) aynı tarayıcıyla tarar ve
+sonucu YEŞİL, SARI ya da KIRMIZI olarak söyler.
+
+Claude Code → kanca. claude.ai sohbeti → skill. İkisini birlikte kullanabilirsiniz.
+
+Bir kez kurulur:
+
+1. Skill dosyasını indirin:
+   <https://github.com/birolisik/repo-guard/raw/main/skill/repo-guard-skill.zip>
+2. claude.ai'de Ayarlar'ı açın, Skills bölümünü bulun (bu yazı yazılırken
+   Capabilities altında; kod çalıştırma açık olmalı) ve zip dosyasını yükleyin.
+3. Herhangi bir sohbette her zamanki gibi isteyin: "https://github.com/kullanici/repo
+   reposunu kur" ya da "bu repo güvenli mi?". Claude önce tarar.
+
+Sohbetin sanal ortamı internete çıkamıyorsa Claude sizden repoyu ZIP olarak
+indirmenizi (GitHub'da: Code → Download ZIP) ve sohbete yüklemenizi ister.
+
+Geliştiriciler için: zip, `skill/SKILL.md`, `repo_guard.py` ve `LICENSE`
+dosyalarından üretilir. Bunlardan biri değişince `python skill/build_skill.py`
+çalıştırın; zip güncel değilken `tests/test_skill.py` başarısız olur.
+
+---
+
 ## Neyi kontrol eder
 
 | Kategori | Örnekler | Varsayılan önem |
@@ -453,6 +490,7 @@ python -m unittest discover -s tests -v
 
 - `tests/test_scanner.py`: tarayıcı, arşivler, ignore davranışı, çıkış kodları, dil seçimi, git ön klonlaması (yerel depoyla)
 - `tests/test_hook.py`: kanca; girdi JSON'u stdin'den verilir, gerçek Claude Code ayarı kullanılmaz
+- `tests/test_skill.py`: claude.ai skill zip'i kaynaklarıyla aynı mı, içindeki tarayıcı çalışıyor mu
 - `tests/fixtures.py`: zararsız örnekler (yalnız kalıbı taşır)
 
 Testler ağa çıkmaz.

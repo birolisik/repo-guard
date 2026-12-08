@@ -17,6 +17,9 @@ repo, an npm/pip package, a script from the internet) **before you install it**.
   `--lang en` or `--lang tr` picks one explicitly (see [Language](#language)).
 - **Claude can install it for you:** just tell it to (see
   [Let Claude Code install it](#let-claude-code-install-it)).
+- **Works in Claude chat too:** in Claude Code it is a hook; on claude.ai it is a
+  skill that scans a repo before Claude gives you install steps (see
+  [Claude chat (claude.ai)](#claude-chat-claudeai)).
 - **Scanned code is never executed.** It is only read as text.
 
 The result is one of three colors:
@@ -202,6 +205,10 @@ automatically.
 
 **Install steps for Claude** (Claude reads this section and follows it in order):
 
+0. These steps need a shell on the user's computer (Claude Code). If you cannot
+   run commands there (for example in a claude.ai chat), do not attempt them: tell
+   the user that in chat repo-guard works as a skill and walk them through
+   [Claude chat (claude.ai)](#claude-chat-claudeai).
 1. Clone the repo into a permanent folder (not a temp folder; the hook runs this
    file on every command). Example: `repo-guard` in the user's home folder.
 2. Find the Python command that works on this machine (`python`, `py` or
@@ -341,6 +348,34 @@ repo-guard RED: command blocked.
 
 ---
 
+## Claude chat (claude.ai)
+
+In a claude.ai chat, Claude cannot run anything on your computer, so the hook does
+not apply. The risk there is copying Claude's install commands into your own
+terminal. For that, repo-guard comes as a skill: before Claude gives you install
+steps for a repo, a package or a script, it scans the code in its own sandbox with
+the same scanner and tells you GREEN, YELLOW or RED.
+
+Claude Code → hook. claude.ai chat → skill. You can use both.
+
+Set it up once:
+
+1. Download the skill:
+   <https://github.com/birolisik/repo-guard/raw/main/skill/repo-guard-skill.zip>
+2. On claude.ai open Settings, find Skills (under Capabilities at the time of
+   writing; code execution must be on) and upload the zip.
+3. In any chat, ask as usual: "Install https://github.com/user/repo" or "Is this
+   repo safe?". Claude scans it first.
+
+If the chat sandbox cannot reach the internet, Claude asks you to download the
+repo as a ZIP (on GitHub: Code → Download ZIP) and upload it to the chat.
+
+For maintainers: the zip is built from `skill/SKILL.md`, `repo_guard.py` and
+`LICENSE`. After changing any of them run `python skill/build_skill.py`;
+`tests/test_skill.py` fails while the zip is out of date.
+
+---
+
 ## What it checks
 
 | Category | Examples | Default severity |
@@ -453,6 +488,7 @@ python -m unittest discover -s tests -v
 
 - `tests/test_scanner.py`: scanner, archives, ignore behavior, exit codes, language selection, git pre-clone (with a local repo)
 - `tests/test_hook.py`: the hook; input JSON is fed on stdin, no real Claude Code settings are used
+- `tests/test_skill.py`: the claude.ai skill zip matches its sources and its bundled scanner runs
 - `tests/fixtures.py`: harmless samples (they only carry the pattern)
 
 The tests do not go online.
