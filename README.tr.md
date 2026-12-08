@@ -213,9 +213,14 @@ kendiliğinden taranır.
 
 0. Bu adımlar kullanıcının bilgisayarında komut çalıştırabilmeyi (Claude Code)
    gerektirir. Orada komut çalıştıramıyorsan (ör. claude.ai sohbeti) adımları
-   deneme: kullanıcıya sohbette repo-guard'ın skill olarak çalıştığını söyle ve
+   deneme: sohbette repo-guard skill olarak çalışır. Kendi sanal ortamında kod
+   çalıştırabiliyorsan
+   `https://github.com/birolisik/repo-guard/raw/main/skill/repo-guard-skill.zip`
+   dosyasını oraya indir ve kullanıcıya dosya olarak sun; kullanıcı onu tek
+   tıkla ekler (claude.ai'nin skill dosyasının altında gösterdiği kaydet /
+   "Copy to your skills" düğmesi). Olmuyorsa
    [Claude sohbeti (claude.ai)](#claude-sohbeti-claudeai) bölümünü adım adım
-   anlat.
+   anlat. Skill'i eklemek her zaman kullanıcının tıklamasıdır; kuruldu deme.
 1. Repoyu kalıcı bir klasöre klonla (geçici klasöre değil; kanca bu dosyayı her
    komutta çalıştıracak). Örnek: kullanıcının ana klasöründe `repo-guard`.
 2. Bu bilgisayarda çalışan Python komutunu bul (`python`, `py` ya da `python3`;
@@ -364,7 +369,10 @@ sonucu YEŞİL, SARI ya da KIRMIZI olarak söyler.
 
 Claude Code → kanca. claude.ai sohbeti → skill. İkisini birlikte kullanabilirsiniz.
 
-Bir kez kurulur:
+En kolay yol: claude.ai sohbetine Claude Code'a yazdığınız cümlenin aynısını
+yazın ("https://github.com/birolisik/repo-guard reposunu README'deki adımlarla
+kur."). Claude skill dosyasını getirip size gösterir; dosyanın altındaki kaydet
+düğmesiyle ekleyin. Bu olmazsa bir kez elle kurun:
 
 1. Skill dosyasını indirin:
    <https://github.com/birolisik/repo-guard/raw/main/skill/repo-guard-skill.zip>

@@ -206,9 +206,13 @@ automatically.
 **Install steps for Claude** (Claude reads this section and follows it in order):
 
 0. These steps need a shell on the user's computer (Claude Code). If you cannot
-   run commands there (for example in a claude.ai chat), do not attempt them: tell
-   the user that in chat repo-guard works as a skill and walk them through
-   [Claude chat (claude.ai)](#claude-chat-claudeai).
+   run commands there (for example in a claude.ai chat), do not attempt them: in
+   chat repo-guard works as a skill. If you can run code in your own sandbox,
+   download `https://github.com/birolisik/repo-guard/raw/main/skill/repo-guard-skill.zip`
+   there and share it with the user as a file, so they can add it with one click
+   (the save / "Copy to your skills" button claude.ai shows under a skill file).
+   Otherwise walk them through [Claude chat (claude.ai)](#claude-chat-claudeai).
+   Adding a skill is always the user's click; never claim it is installed.
 1. Clone the repo into a permanent folder (not a temp folder; the hook runs this
    file on every command). Example: `repo-guard` in the user's home folder.
 2. Find the Python command that works on this machine (`python`, `py` or
@@ -358,7 +362,10 @@ the same scanner and tells you GREEN, YELLOW or RED.
 
 Claude Code → hook. claude.ai chat → skill. You can use both.
 
-Set it up once:
+The easiest way: in a claude.ai chat, write the same line as for Claude Code
+("Install https://github.com/birolisik/repo-guard by following the steps in its
+README."). Claude gets the skill file and shows it to you; add it with the save
+button under the file. If that does not work, set it up by hand once:
 
 1. Download the skill:
    <https://github.com/birolisik/repo-guard/raw/main/skill/repo-guard-skill.zip>
