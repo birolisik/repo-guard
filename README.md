@@ -214,10 +214,12 @@ automatically.
    Otherwise walk them through [Claude chat (claude.ai)](#claude-chat-claudeai).
    Adding a skill is always the user's click; never claim it is installed.
 1. Clone the repo into a permanent folder (not a temp folder; the hook runs this
-   file on every command). Example: `repo-guard` in the user's home folder.
+   file on every command). Example: `repo-guard` in the user's home folder. If
+   that folder already holds a clone of this repo, run `git pull` in it instead.
 2. Find the Python command that works on this machine (`python`, `py` or
-   `python3`; version 3.8 or newer) and run the tests:
-   `<python> -m unittest discover -s tests`. If the tests fail, stop and tell the user.
+   `python3`; version 3.8 or newer) and run the tests from inside the cloned
+   folder: `<python> -m unittest discover -s tests`. If the tests fail, stop and
+   tell the user.
    If no Python 3.8+ is found (on Windows, a `python` that only opens the
    Microsoft Store counts as missing), tell the user and offer to install it:
    `winget install -e --id Python.Python.3.12` on Windows, `brew install python`
@@ -225,13 +227,18 @@ automatically.
    user agrees; then check the version again (on Windows in a new terminal, or
    with the full path under `%LOCALAPPDATA%\Programs\Python`, since PATH changes
    only reach new terminals) and continue from this step. If the user declines,
-   stop.
+   stop. If the new Python only works through its full path in this session, use
+   that full path in step 3.
 3. Add the hook to `~/.claude/settings.json` (on Windows
-   `%USERPROFILE%\.claude\settings.json`). Keep every other setting and hook in
-   the file; if a `hooks.PreToolUse` list exists, append this object to it, and do
-   not add it a second time if the same hook is already there. In the command, use
-   the Python command from step 2 and the full path of `repo_guard.py` written
-   with forward slashes (`/`). The format is the same as the example in
+   `%USERPROFILE%\.claude\settings.json`; create the file if it is missing).
+   Parse and rewrite the JSON (for example with the Python from step 2) rather
+   than editing the text by hand, and keep every other setting and hook in the
+   file. If a `hooks.PreToolUse` list exists, append this object to it. If an
+   entry whose command contains `repo_guard.py hook` is already there, update that
+   entry instead of adding a second one. In the command, use the Python command
+   from step 2 and the full path of `repo_guard.py` written with forward slashes
+   (`/`) and in double quotes, so a path with spaces works:
+   `python "C:/Users/<user>/repo-guard/repo_guard.py" hook`. The format is the same as the example in
    [Adding the hook (manually)](#adding-the-hook-manually), with `timeout` 120.
    Output follows the system language; if the user talks to you in Turkish, append
    `--lang tr` to the command (`... repo_guard.py hook --lang tr`) so the reasons

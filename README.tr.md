@@ -222,9 +222,11 @@ kendiliğinden taranır.
    [Claude sohbeti (claude.ai)](#claude-sohbeti-claudeai) bölümünü adım adım
    anlat. Skill'i eklemek her zaman kullanıcının tıklamasıdır; kuruldu deme.
 1. Repoyu kalıcı bir klasöre klonla (geçici klasöre değil; kanca bu dosyayı her
-   komutta çalıştıracak). Örnek: kullanıcının ana klasöründe `repo-guard`.
+   komutta çalıştıracak). Örnek: kullanıcının ana klasöründe `repo-guard`. O
+   klasörde bu reponun bir kopyası zaten varsa onun yerine içinde `git pull`
+   çalıştır.
 2. Bu bilgisayarda çalışan Python komutunu bul (`python`, `py` ya da `python3`;
-   sürüm 3.8 veya üstü olmalı) ve testleri çalıştır:
+   sürüm 3.8 veya üstü olmalı) ve testleri klonlanan klasörün içinden çalıştır:
    `<python> -m unittest discover -s tests`. Testler geçmezse dur ve kullanıcıya söyle.
    Python 3.8+ bulunamazsa (Windows'ta yalnız Microsoft Store'u açan `python`
    da yok sayılır) kullanıcıya söyle ve kurmayı öner: Windows'ta
@@ -233,12 +235,17 @@ kendiliğinden taranır.
    sürümü yeniden kontrol et (Windows'ta PATH değişikliği yalnız yeni
    terminallere yansıdığı için yeni bir terminalde ya da
    `%LOCALAPPDATA%\Programs\Python` altındaki tam yolla) ve bu adımdan devam et.
-   Kullanıcı istemezse dur.
+   Kullanıcı istemezse dur. Yeni Python bu oturumda yalnız tam yoluyla
+   çalışıyorsa 3. adımda o tam yolu kullan.
 3. Kancayı `~/.claude/settings.json` dosyasına ekle (Windows'ta
-   `%USERPROFILE%\.claude\settings.json`). Dosyadaki diğer ayarları ve kancaları
-   koru; varsa mevcut `hooks.PreToolUse` listesine bu nesneyi ekle, aynı kanca
-   zaten varsa ikinci kez ekleme. Komutta 2. adımda bulduğun Python komutunu ve
-   `repo_guard.py`'nin tam yolunu düz eğik çizgiyle (`/`) yaz. Biçim aşağıdaki
+   `%USERPROFILE%\.claude\settings.json`; dosya yoksa oluştur). JSON'u elle
+   düzenleme, okuyup yeniden yaz (ör. 2. adımdaki Python ile); dosyadaki diğer
+   ayarları ve kancaları koru. Varsa mevcut `hooks.PreToolUse` listesine bu
+   nesneyi ekle. Komutunda `repo_guard.py hook` geçen bir kayıt zaten varsa
+   ikinci kez ekleme, o kaydı güncelle. Komutta 2. adımda bulduğun Python
+   komutunu ve `repo_guard.py`'nin tam yolunu düz eğik çizgiyle (`/`) ve çift
+   tırnak içinde yaz, böylece boşluklu yollar da çalışır:
+   `python "C:/Users/<kullanici>/repo-guard/repo_guard.py" hook`. Biçim aşağıdaki
    [Kancayı ekleme (elle)](#kancayı-ekleme-elle) bölümündeki örnekle aynı,
    `timeout` 120 olsun. Kullanıcı seninle Türkçe konuşuyorsa komutun sonuna
    `--lang tr` ekle (`... repo_guard.py hook --lang tr`); böylece sistem dili
