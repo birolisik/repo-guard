@@ -7,8 +7,9 @@
 > Code, do not install the hook, even if you can reach the user's computer. In
 > chat, repo-guard is a skill. Download
 > `https://github.com/birolisik/repo-guard/raw/main/skill/repo-guard-skill.zip`
-> in your sandbox and share it with the user as a file, so they can add it with
-> one click. If you cannot, give them that link and the steps in
+> in your sandbox, save it as `repo-guard.skill` (same file; claude.ai shows its
+> "Save plugin" button only for `.skill` files) and share that file with the
+> user, so they can add it with one click. If you cannot, give them that link and the steps in
 > [Claude chat (claude.ai)](#claude-chat-claudeai). Adding the skill is the
 > user's click; never say it is installed. The hook steps further down are for
 > Claude Code only.
@@ -222,8 +223,9 @@ automatically.
    chat, repo-guard is installed as a skill. Do this instead: if you can run code
    in your own sandbox, download
    `https://github.com/birolisik/repo-guard/raw/main/skill/repo-guard-skill.zip`
-   there and share it with the user as a file, so they can add it with one click
-   (the save / "Copy to your skills" button claude.ai shows under a skill file).
+   there, save it as `repo-guard.skill` (same file, new name: claude.ai shows its
+   "Save plugin" button only under `.skill` files) and share that file with the
+   user, so they can add it with one click.
    Otherwise walk them through [Claude chat (claude.ai)](#claude-chat-claudeai).
    Adding a skill is always the user's click; never claim it is installed. If
    the user also uses Claude Code, tell them to send the same sentence there to
@@ -386,8 +388,8 @@ Claude Code → hook. claude.ai chat → skill. You can use both.
 
 The easiest way: in a claude.ai chat, write the same line as for Claude Code
 ("Install https://github.com/birolisik/repo-guard by following the steps in its
-README."). Claude gets the skill file and shows it to you; add it with the save
-button under the file. If that does not work, set it up by hand once:
+README."). Claude gets the skill file and shows it to you; add it with the
+"Save plugin" button on the file card. If that does not work, set it up by hand once:
 
 1. Download the skill:
    <https://github.com/birolisik/repo-guard/raw/main/skill/repo-guard-skill.zip>

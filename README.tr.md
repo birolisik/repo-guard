@@ -7,8 +7,9 @@
 > sohbet), kullanıcının bilgisayarına erişebilsen bile kancayı kurma. Sohbette
 > repo-guard bir skill'dir.
 > `https://github.com/birolisik/repo-guard/raw/main/skill/repo-guard-skill.zip`
-> dosyasını sanal ortamına indir ve kullanıcıya dosya olarak sun; kullanıcı onu
-> tek tıkla ekler. Yapamıyorsan bu bağlantıyı ve
+> dosyasını sanal ortamına indir, `repo-guard.skill` adıyla kaydet (aynı dosya;
+> claude.ai "Save plugin" düğmesini yalnız `.skill` dosyalarında gösterir) ve
+> onu kullanıcıya dosya olarak sun; kullanıcı tek tıkla ekler. Yapamıyorsan bu bağlantıyı ve
 > [Claude sohbeti (claude.ai)](#claude-sohbeti-claudeai) bölümündeki adımları
 > ver. Skill'i eklemek kullanıcının tıklamasıdır; kuruldu deme. Aşağıdaki kanca
 > adımları yalnız Claude Code içindir.
@@ -228,9 +229,9 @@ kendiliğinden taranır.
    adımları çalıştırma: sohbette repo-guard skill olarak kurulur. Bunun yerine
    şunu yap: kendi sanal ortamında kod çalıştırabiliyorsan
    `https://github.com/birolisik/repo-guard/raw/main/skill/repo-guard-skill.zip`
-   dosyasını oraya indir ve kullanıcıya dosya olarak sun; kullanıcı onu tek
-   tıkla ekler (claude.ai'nin skill dosyasının altında gösterdiği kaydet /
-   "Copy to your skills" düğmesi). Olmuyorsa
+   dosyasını oraya indir, `repo-guard.skill` adıyla kaydet (aynı dosya, yeni ad:
+   claude.ai "Save plugin" düğmesini yalnız `.skill` dosyalarında gösterir) ve
+   onu kullanıcıya dosya olarak sun; kullanıcı tek tıkla ekler. Olmuyorsa
    [Claude sohbeti (claude.ai)](#claude-sohbeti-claudeai) bölümünü adım adım
    anlat. Skill'i eklemek her zaman kullanıcının tıklamasıdır; kuruldu deme.
    Kullanıcı Claude Code da kullanıyorsa kancayı kurmak için aynı cümleyi
@@ -392,8 +393,8 @@ Claude Code → kanca. claude.ai sohbeti → skill. İkisini birlikte kullanabil
 
 En kolay yol: claude.ai sohbetine Claude Code'a yazdığınız cümlenin aynısını
 yazın ("https://github.com/birolisik/repo-guard reposunu README'deki adımlarla
-kur."). Claude skill dosyasını getirip size gösterir; dosyanın altındaki kaydet
-düğmesiyle ekleyin. Bu olmazsa bir kez elle kurun:
+kur."). Claude skill dosyasını getirip size gösterir; dosya kartındaki
+"Save plugin" düğmesiyle ekleyin. Bu olmazsa bir kez elle kurun:
 
 1. Skill dosyasını indirin:
    <https://github.com/birolisik/repo-guard/raw/main/skill/repo-guard-skill.zip>
