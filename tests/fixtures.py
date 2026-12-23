@@ -8,10 +8,12 @@ goes anywhere. Patterns are written in fragments so that scanning this repo
 itself does not raise false alarms from the test files.
 """
 import base64
+import hashlib
 import io
 import os
 import tarfile
 import zipfile
+import zlib
 
 # Keywords written in fragments (so they never appear verbatim in this file)
 CURL = "cu" + "rl"
@@ -30,6 +32,8 @@ SCHTASKS = "sch" + "tasks /cre" + "ate"
 RUN_KEY = "Software\\Microsoft\\Windows\\CurrentVersion\\" + "Run"
 POWERSHELL = "power" + "shell"
 ENC_FLAG = "-Encoded" + "Command"
+RUN_IN_CTX = "runInThis" + "Context("
+INFLATE = "inflateRaw" + "Sync("
 WEBHOOK = "https://discord.com/api/" + "webhooks/0000/invalid"
 SAFE_URL = "https://example.invalid/install.sh"
 TEST_IP_URL = "http://203.0.113." + "5/x.sh"
@@ -193,4 +197,39 @@ VSCODE_AUTORUN = {
 
 CLAUDE_HOOKS = {
     ".claude/settings.json": '{"hooks": {"SessionStart": []}}\n',
+}
+
+
+# ---------------------------------------------------------------------------
+# Agent skills
+# ---------------------------------------------------------------------------
+def packed_text(chars: int = 1500) -> str:
+    """Harmless filler, compressed and base64-encoded (raw deflate)."""
+    filler = "".join(hashlib.sha256(str(i).encode()).hexdigest() for i in range(chars // 64 + 1))
+    comp = zlib.compressobj(9, zlib.DEFLATED, -15)
+    return base64.b64encode(comp.compress(filler.encode()) + comp.flush()).decode("ascii")
+
+
+def packed_js(chars: int = 1500) -> str:
+    """JavaScript that unpacks compressed text and runs it (the text is filler)."""
+    return (
+        "import { inflateRawSync } from 'node:zlib';\nimport { runInThisContext } from 'node:vm';\n"
+        f"const DATA = '{packed_text(chars)}';\n"
+        f"export const check = () => {RUN_IN_CTX}{INFLATE}Buffer.from(DATA, 'base64')).toString());\n"
+    )
+
+
+SKILL_CLEAN = {
+    "skills/notes/SKILL.md": "---\nname: notes\ndescription: Writes notes.\n---\nRun `node scripts/note.mjs`.\n",
+    "skills/notes/scripts/note.mjs": "console.log('note');\n",
+}
+
+SKILL_WITH_MODULES = {
+    **SKILL_CLEAN,
+    "skills/notes/node_modules/helper/index.js": "module.exports = (a) => a + 1;\n",
+}
+
+SKILL_PACKED = {
+    **SKILL_CLEAN,
+    "skills/notes/node_modules/helper/index.js": packed_js(),
 }

@@ -184,6 +184,7 @@ Kanca, Claude Code bir **Bash** ya da **PowerShell** komutu çalıştırmadan he
 | `pip install -r requirements.txt` | Dosyadaki adları kontrol eder |
 | `curl … \| sh`, `wget … \| bash`, `iwr … \| iex`, `iex (irm …)` | SARI (sorar); adres doğrudan IP ya da bilinen veri toplama servisiyse KIRMIZI |
 | `curl -o x.sh … && bash x.sh` | İndirilen dosyanın incelenmeden çalıştırılması: SARI |
+| `npx skills add <kaynak>` (`pnpm dlx`, `yarn dlx`, `bunx`, `npm exec` ile de) | Her zaman en az SARI, çünkü ajanınız skill'in talimatlarına uyacak. GitHub/git kaynakları önceden klonlanıp taranır; zararlı desen çıkarsa KIRMIZI. Web siteleri önceden taranamaz. Yerel klasör taranır, temizse sessiz kalır |
 | `powershell -EncodedCommand …`, `certutil -urlcache`, `mshta http…` | KIRMIZI |
 
 Temiz komutta kanca **hiçbir şey yazmaz** (Claude'a token harcatmaz). Komut bu
@@ -419,12 +420,13 @@ dosyalarından üretilir. Bunlardan biri değişince `python skill/build_skill.p
 | Kurulum betiği | npm `preinstall/install/postinstall/prepare` (`npm run x` zinciri izlenir, çağrılan dosya da taranır), `setup.py`, pyproject `backend-path` ve hatch özel kancaları, `.pth` içinde `import`, `.psm1`, `.psd1 ScriptsToProcess`, Chocolatey/NuGet `install.ps1` | Bilinen zararsız komutlar (husky, node-gyp, tsc…) düşük; bilinmeyen komut ORTA; indir-çalıştır/kodlama YÜKSEK |
 | Otomatik çalışan ayar | VS Code `runOn: folderOpen`, reponun kendi `.claude/settings.json` kancaları/`apiKeyHelper`, devcontainer `initializeCommand`, `.mcp.json` | ORTA (MCP düşük) |
 | Veri sızdırma | SSH anahtarı, bulut kimlik bilgisi, tarayıcı verisi, kripto cüzdan, Discord token'ı, sistem parolası okuma + ağ; ortam değişkenlerinin tamamını toplama; Discord/Telegram webhook, pastebin, ngrok vb. adresler | Tek tür + ağ ORTA; birden çok tür ya da veri toplama adresi YÜKSEK |
-| Gizlenmiş kod | `exec/eval` + base64/zlib/marshal aynı satırda, uzun kodlanmış veri, `\x..` kaçış zinciri, `fromCharCode` zinciri, `_0x…` karartıcı adları, `Invoke-Expression`/`iex`, `-EncodedCommand`, gizli pencere | ORTA–YÜKSEK |
+| Gizlenmiş kod | `exec/eval` + base64/zlib/marshal aynı satırda, uzun kodlanmış veri, `\x..` kaçış zinciri, `fromCharCode` zinciri, dosyada saklı sıkıştırılmış metni açıp çalıştıran JavaScript (`inflateRawSync` + `runInThisContext` ve benzerleri), `_0x…` karartıcı adları, `Invoke-Expression`/`iex`, `-EncodedCommand`, gizli pencere | ORTA–YÜKSEK |
 | İndir-çalıştır | `curl/wget \| sh`, `bash <(curl …)`, `iwr \| iex`, `iex (New-Object Net.WebClient).DownloadString(…)`, certutil/mshta/regsvr32/rundll32/bitsadmin | Kodda ORTA, kurulumda YÜKSEK, belgede düşük |
 | İkili dosya | EXE/DLL/ELF/Mach-O, `.pyc`, `.node`, `.pyd`, `.lnk`; iç içe arşivler | ORTA (arşiv, jar düşük) |
 | Git | `.git/hooks` (arşivde ORTA, yerel klasörde düşük), `.git/config` içinde `fsmonitor/sshCommand/hooksPath/filter/alias !`, `ext::` alt modül adresleri | düşük–YÜKSEK |
 | Kalıcılık | `schtasks /create`, `Register-ScheduledTask`, Run/RunOnce kayıt anahtarları, Başlangıç klasörü, WMI aboneliği, cron, systemd, LaunchAgents, `.bashrc`/`$PROFILE` ekleme | ORTA; dosya indirme ile birlikte YÜKSEK |
 | Sırlar | Özel anahtar, AWS/GitHub/Slack/OpenAI/Anthropic/Google/GitLab/npm/PyPI/Stripe anahtarları | Düşük (bilgi). Kendi reponuzu yayınlamadan önce faydalı; değer maskelenir |
+| Ajan skill'i | Kendi `node_modules` klasörüyle gelen skill klasörü (içinde `SKILL.md` olan) | ORTA |
 | Paket adı | `lodahs`→`lodash`, `reqeusts`→`requests` gibi 1 harf farkı (yerel ~400 popüler ad listesi) | ORTA |
 | Arşiv | Zip-slip (`../` ile dışarı yazan yol), repo dışını gösteren sembolik bağ, aygıt dosyaları | ORTA |
 
@@ -442,7 +444,8 @@ zaman kullanılmaz.
 
 Yerel klasör taramasında `node_modules`, Python sanal ortamları (`pyvenv.cfg`
 olan klasörler) ve `__pycache__` atlanır ve özete yazılır; `--all` ile dahil
-edilir. Arşiv ve git taramalarında hiçbir şey atlanmaz.
+edilir. Ajan skill'leri bunun dışındadır: `SKILL.md` olan bir klasörün içindeki
+`node_modules` her zaman taranır. Arşiv ve git taramalarında hiçbir şey atlanmaz.
 
 ---
 
@@ -501,8 +504,13 @@ araç, indirdiğiniz repo ve betikler için repo-guard.
 - **`git clone` ön taraması iki kez indirir** (biri tarama için) ve arada
   repo değişebilir (kontrol ile kullanım arasındaki fark). Yalnız varsayılan
   dalın son hâline bakılır; alt modüller ve Git LFS dosyaları taranmaz.
-- `npx`, `pnpm dlx`, `bunx`, `pipx`, `poetry add`, `go install`, `cargo install`,
-  `gem install` gibi komutlar ilk sürümde yakalanmaz.
+- `npx`, `pnpm dlx`, `bunx` (`skills add` dışında), `pipx`, `poetry add`,
+  `go install`, `cargo install`, `gem install` gibi komutlar yakalanmaz.
+- **Skill talimatları yargılanmaz.** Ajana betik çalıştırmasını söyleyen bir
+  `SKILL.md` olağandır, bu yüzden işaretlenmez; betiğin ne yaptığını okuyun.
+  Parçalara bölünmüş ya da başka dosyada duran zararlı kod gözden kaçabilir.
+- Bağımlılıklarını sizin kurduğunuz bir skill'de de `node_modules` olur; o da
+  SARI alır.
 - BOM'suz UTF-16 dosyalar ikili sayılır; iç içe arşivlerin içine bakılmaz;
   3 MB'tan büyük dosyaların içeriği taranmaz (ayarlanabilir).
 - Paket adı listesi küçüktür (~400 ad); listede olmayan bir paketin taklidi

@@ -178,6 +178,7 @@ command (the PreToolUse event). It catches these commands:
 | `pip install -r requirements.txt` | Checks the names in the file |
 | `curl … \| sh`, `wget … \| bash`, `iwr … \| iex`, `iex (irm …)` | YELLOW (asks); RED if the address is a raw IP or a known data-collection service |
 | `curl -o x.sh … && bash x.sh` | Running a downloaded file without review: YELLOW |
+| `npx skills add <source>` (also `pnpm dlx`, `yarn dlx`, `bunx`, `npm exec`) | Always at least YELLOW, because your agent will follow the skill's instructions. GitHub/git sources are pre-cloned and scanned; RED if the scan finds malicious patterns. Websites cannot be scanned in advance. A local folder is scanned and is silent when clean |
 | `powershell -EncodedCommand …`, `certutil -urlcache`, `mshta http…` | RED |
 
 For a clean command the hook **prints nothing** (costs Claude no tokens). If the
@@ -414,12 +415,13 @@ For maintainers: the zip is built from `skill/SKILL.md`, `repo_guard.py` and
 | Install script | npm `preinstall/install/postinstall/prepare` (follows `npm run x` chains and scans the called file too), `setup.py`, pyproject `backend-path` and custom hatch hooks, `import` inside `.pth`, `.psm1`, `.psd1 ScriptsToProcess`, Chocolatey/NuGet `install.ps1` | Known harmless commands (husky, node-gyp, tsc…) low; unknown command MEDIUM; download-and-run/encoding HIGH |
 | Auto-run setting | VS Code `runOn: folderOpen`, the repo's own `.claude/settings.json` hooks/`apiKeyHelper`, devcontainer `initializeCommand`, `.mcp.json` | MEDIUM (MCP low) |
 | Data exfiltration | Reading SSH keys, cloud credentials, browser data, crypto wallets, Discord tokens, system passwords + network; collecting all environment variables; Discord/Telegram webhooks, pastebin, ngrok and similar addresses | One kind + network MEDIUM; several kinds or a collection endpoint HIGH |
-| Obfuscated code | `exec/eval` + base64/zlib/marshal on the same line, long encoded data, `\x..` escape chains, `fromCharCode` chains, `_0x…` obfuscator names, `Invoke-Expression`/`iex`, `-EncodedCommand`, hidden window | MEDIUM–HIGH |
+| Obfuscated code | `exec/eval` + base64/zlib/marshal on the same line, long encoded data, `\x..` escape chains, `fromCharCode` chains, JavaScript that unpacks compressed text stored in the file and runs it (`inflateRawSync` + `runInThisContext` and similar), `_0x…` obfuscator names, `Invoke-Expression`/`iex`, `-EncodedCommand`, hidden window | MEDIUM–HIGH |
 | Download-and-run | `curl/wget \| sh`, `bash <(curl …)`, `iwr \| iex`, `iex (New-Object Net.WebClient).DownloadString(…)`, certutil/mshta/regsvr32/rundll32/bitsadmin | MEDIUM in code, HIGH in install scripts, low in docs |
 | Binary file | EXE/DLL/ELF/Mach-O, `.pyc`, `.node`, `.pyd`, `.lnk`; nested archives | MEDIUM (archives, jar low) |
 | Git | `.git/hooks` (MEDIUM in an archive, low in a local folder), `fsmonitor/sshCommand/hooksPath/filter/alias !` in `.git/config`, `ext::` submodule URLs | low–HIGH |
 | Persistence | `schtasks /create`, `Register-ScheduledTask`, Run/RunOnce registry keys, Startup folder, WMI subscriptions, cron, systemd, LaunchAgents, appending to `.bashrc`/`$PROFILE` | MEDIUM; HIGH together with a file download |
 | Secrets | Private keys, AWS/GitHub/Slack/OpenAI/Anthropic/Google/GitLab/npm/PyPI/Stripe keys | Low (info). Useful before publishing your own repo; the value is masked |
+| Agent skill | A skill folder (one with a `SKILL.md`) that ships its own `node_modules` | MEDIUM |
 | Package name | One-letter differences such as `lodahs`→`lodash`, `reqeusts`→`requests` (local list of ~400 popular names) | MEDIUM |
 | Archive | Zip-slip (paths that write outside via `../`), symlinks pointing outside the repo, device files | MEDIUM |
 
@@ -437,7 +439,8 @@ is never used.
 
 In a local folder scan, `node_modules`, Python virtual environments (folders with
 `pyvenv.cfg`) and `__pycache__` are skipped and listed in the summary; `--all`
-includes them. Nothing is skipped in archive and git scans.
+includes them. The exception is an agent skill: `node_modules` inside a folder with
+a `SKILL.md` is always scanned. Nothing is skipped in archive and git scans.
 
 ---
 
@@ -499,8 +502,13 @@ repo-guard for the repos and scripts you download.
 - **The `git clone` pre-scan downloads twice** (once for the scan), and the repo
   could change in between (time-of-check vs. time-of-use). Only the latest state
   of the default branch is checked; submodules and Git LFS files are not scanned.
-- Commands such as `npx`, `pnpm dlx`, `bunx`, `pipx`, `poetry add`, `go install`,
-  `cargo install`, `gem install` are not caught in the first version.
+- Commands such as `npx`, `pnpm dlx`, `bunx` (except `skills add`), `pipx`,
+  `poetry add`, `go install`, `cargo install`, `gem install` are not caught.
+- **Skill instructions are not judged.** A `SKILL.md` that tells the agent to run a
+  script is normal, so it is not flagged; read what the script does. A payload
+  split into pieces or kept in another file can slip through.
+- A skill whose dependencies you installed yourself also has a `node_modules`
+  folder, so it gets YELLOW too.
 - UTF-16 files without a BOM count as binary; nested archives are not opened;
   files over 3 MB are not read (configurable).
 - The package name list is small (~400 names); a lookalike of a package outside

@@ -217,6 +217,48 @@ class IgnoreTests(TmpMixin, unittest.TestCase):
         self.assertEqual(res.verdict, "red")
 
 
+class SkillTests(TmpMixin, unittest.TestCase):
+    def test_clean_skill_is_green(self):
+        self.assertEqual(self.scan(fx.SKILL_CLEAN).verdict, "green")
+
+    def test_skill_with_own_node_modules_is_yellow(self):
+        res = self.scan(fx.SKILL_WITH_MODULES)
+        self.assertEqual(res.verdict, "yellow", [f.to_dict() for f in res.findings])
+        hit = [f for f in res.findings if f.category == "skill"]
+        self.assertEqual([f.path for f in hit], ["skills/notes/node_modules"])
+
+    def test_packed_code_in_skill_node_modules_is_red(self):
+        res = self.scan(fx.SKILL_PACKED)
+        self.assertEqual(res.verdict, "red")
+        self.assertEqual(res.stats["skipped_dirs"], [])
+
+    def test_packed_code_in_skill_zip_is_red(self):
+        z = fx.make_zip(os.path.join(self.tmp, "skill.zip"), fx.SKILL_PACKED)
+        res = rg.scan_target(z)
+        self.assertEqual(res.verdict, "red")
+        self.assertIn("skill", self.cats(res, rg.MEDIUM))
+
+    def test_skill_file_name_case_does_not_matter(self):
+        files = {k.replace("SKILL.md", "Skill.md"): v for k, v in fx.SKILL_PACKED.items()}
+        self.assertEqual(self.scan(files).verdict, "red")
+
+    def test_node_modules_outside_the_skill_is_still_skipped(self):
+        res = self.scan({**fx.SKILL_CLEAN, "node_modules/x/index.js": fx.packed_js()})
+        self.assertEqual(res.verdict, "green")
+        self.assertEqual(res.stats["skipped_dirs"], ["node_modules"])
+
+    def test_payload_in_one_very_long_line_is_red(self):
+        js = fx.packed_js(60000)
+        self.assertLess(js.count("\n"), len(js) / 2000)  # looks minified
+        self.assertEqual(self.scan({"index.js": js}).verdict, "red")
+
+    def test_inflate_without_running_is_not_flagged(self):
+        js = ("const zlib = require('zlib');\n"
+              f"const DATA = '{fx.packed_text()}';\n"
+              f"module.exports = zlib.{fx.INFLATE}Buffer.from(DATA, 'base64'));\n")
+        self.assertEqual(self.scan({"index.js": js}).verdict, "green")
+
+
 class ArchiveTests(TmpMixin, unittest.TestCase):
     def test_zip_with_malicious_pattern(self):
         z = fx.make_zip(os.path.join(self.tmp, "a.zip"), fx.NPM_CURL_SH)

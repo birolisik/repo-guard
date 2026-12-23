@@ -82,6 +82,53 @@ class SilentWhenClean(HookBase):
         self.assertEqual(self.run_hook(None, raw=b""), (None, ""))
 
 
+class SkillsAdd(HookBase):
+    SITE = "https://example.invalid/kit"
+
+    def test_every_runner_asks(self):
+        for cmd in (f"npx skills add {self.SITE}", f"npx -y skills@latest add {self.SITE} --skill x -g",
+                    f"npm exec -- skills add {self.SITE}", f"pnpm dlx skills add {self.SITE}",
+                    f"yarn dlx skills add {self.SITE}", f"bunx skills add {self.SITE}",
+                    f"bun x skills add {self.SITE}", f"skills add {self.SITE}",
+                    f"npx skills add --skill x {self.SITE}"):
+            decision, reason = self.run_hook(cmd)
+            self.assertEqual(decision, "ask", cmd)
+            self.assertIn("agent skill", reason, cmd)
+
+    def test_other_npx_commands_stay_silent(self):
+        for cmd in ("npx tsc --noEmit", "npx skills list", "npx prettier --write skills/add.md",
+                    "npm exec eslint .", "ls ~/.claude/skills", "bun run build", "npx skills add"):
+            self.assertEqual(self.run_hook(cmd), (None, ""), cmd)
+
+    def test_github_sources_are_cloned_and_scanned(self):
+        for src, url, branch in (
+                ("owner/repo", "https://github.com/owner/repo.git", None),
+                ("owner/repo@one-skill", "https://github.com/owner/repo.git", None),
+                ("https://github.com/owner/repo", "https://github.com/owner/repo.git", None),
+                ("https://github.com/owner/repo/tree/dev/skills/x", "https://github.com/owner/repo.git", "dev")):
+            with mock.patch.object(rg, "_eval_clone_url") as clone:
+                decision, reason = self.run_hook(f"npx skills add {src}")
+            self.assertEqual(clone.call_args[0][:2], (url, branch), src)
+            self.assertEqual(decision, "ask", src)  # clean pre-scan: still asks
+            self.assertIn("pre-scan", reason)
+
+    def test_local_skill_folder(self):
+        self.tree(fx.SKILL_CLEAN, "clean")
+        self.tree(fx.SKILL_PACKED, "packed")
+        self.assertEqual(self.run_hook("npx skills add ./clean"), (None, ""))
+        self.assertEqual(self.run_hook("npx skills add ./packed")[0], "deny")
+
+    @unittest.skipUnless(shutil.which("git"), "git not installed")
+    def test_malicious_git_source_is_blocked(self):
+        repo = self.tree(fx.SKILL_PACKED, "kit")
+        for args in (["init", "-q"], ["add", "-A", "-f"],
+                     ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "x"]):
+            subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+        url = "file:///" + repo.replace("\\", "/").lstrip("/")
+        decision, reason = self.run_hook(f"npx skills add {url}")
+        self.assertEqual(decision, "deny", reason)
+
+
 class AskOnSuspicious(HookBase):
     def test_typosquat_npm(self):
         decision, reason = self.run_hook("npm install lodahs")
